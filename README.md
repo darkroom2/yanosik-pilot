@@ -473,9 +473,16 @@ same w sobie nie potwierdzają działania radio.
 
 #### `firmware/zephyr-template`
 
+Szablon jest skonfigurowany dla dedykowanej płytki pilota nRF52832 opartej na
+`nrf52_dk`. Nakładka `zephyr/app.overlay` opisuje diody RGB
+P0.17-P0.19, przyciski P0.13-P0.14, LIS2DH na I2C0 P0.11/P0.12 oraz buzzer
+różnicowy na PWM0 P0.05/P0.06. Po uruchomieniu CS LIS2DH jest ustawiany na
+wysoki, SA0 na niski, a czujnik i PWM są weryfikowane; stan logowany jest przez
+SEGGER RTT.
+
 Projekt `firmware/zephyr-template` jest neutralnym szablonem aplikacji Zephyr
 dla płytki nRF52 DK. Po uruchomieniu loguje komunikat startowy przez SEGGER
-RTT i przełącza LED0 raz na sekundę. Nie zawiera stosu Bluetooth ani logiki
+RTT i miga zieloną diodą przez 150 ms. Nie zawiera stosu Bluetooth ani logiki
 konkretnego urządzenia, dzięki czemu można go skopiować jako punkt startowy
 nowego projektu firmware.
 
