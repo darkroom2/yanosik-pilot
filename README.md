@@ -15,6 +15,7 @@ Projekt zawiera narzędzia do:
   - [Zidentyfikowane piny](#zidentyfikowane-piny)
   - [Elementy wymagające dalszej identyfikacji](#elementy-wymagające-dalszej-identyfikacji)
 - [Przygotowanie środowiska](#przygotowanie-środowiska)
+- [Narzędzia](#narzędzia)
 - [Podłączenie programatora ESP32](#podłączenie-programatora-esp32)
 - [Praca z firmware nRF52](#praca-z-firmware-nrf52)
   - [nRF52832 Hardware & SWD Flashing Notes](#nrf52832-hardware--swd-flashing-notes)
@@ -159,6 +160,21 @@ Jeśli serwer Silicon Labs zwróci błąd `Access Denied`, pobierz ręcznie
 ```powershell
 .\tools\install-cp210x-driver.ps1 -ZipPath "$env:USERPROFILE\Downloads\CP210x_Universal_Windows_Driver.zip"
 ```
+
+## Narzędzia
+
+Skrypt [`tools/folder_to_markdown.py`](tools/folder_to_markdown.py) zapisuje
+zawartość tekstowych plików z folderu do jednego Markdowna:
+
+```powershell
+uv run python tools/folder_to_markdown.py C:\Users\Admin\DEV\repo -o repo.md
+```
+
+Domyślnie pomijane są katalogi `.git`, `.venv`, `__pycache__` i
+`node_modules` oraz pliki binarne i plik wynikowy. Dodatkowe wzorce glob
+można podać wielokrotnie opcją `--exclude`, np. `--exclude "*.log"`.
+Bez opcji `-o` skrypt tworzy plik obok folderu wejściowego, np. dla
+`C:\Users\Admin\DEV\repo` będzie to `C:\Users\Admin\DEV\repo.md`.
 
 ## Podłączenie programatora ESP32
 
