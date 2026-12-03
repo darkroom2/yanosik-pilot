@@ -43,6 +43,16 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("k_sleep(K_SECONDS(5))", main)
         self.assertNotIn("ble_", main)
 
+    def test_accelerometer_error_blinks_red_without_green_pulse(self):
+        main = (self.project / "src" / "main.c").read_text()
+        accelerometer_block = main.split("if (!device_is_ready(accel_dev)) {", 1)[1]
+        failure_block = accelerometer_block.split("} else {", 1)[0]
+
+        self.assertIn("set_rgb(true, false, false)", failure_block)
+        self.assertIn("set_rgb(false, false, false)", failure_block)
+        self.assertNotIn("set_rgb(false, true, false)", failure_block)
+        self.assertNotIn("gpio_pin_set_dt(&led_g, 1)", failure_block)
+
     def test_configuration_enables_rtt_and_disables_uart_console(self):
         prj_conf = (self.project / "zephyr" / "prj.conf").read_text()
 

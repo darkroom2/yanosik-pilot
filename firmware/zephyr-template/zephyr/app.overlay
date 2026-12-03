@@ -87,6 +87,8 @@
     lis2dh: lis2dh@19 {
         compatible = "st,lis2dh";
         reg = <0x19>;
+        /* Future wake-on-motion: irq-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>; */
+        /* P0.08 (SDO/SA0) is intentionally not configured as GPIO. */
     };
 };
 

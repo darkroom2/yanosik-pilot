@@ -9,6 +9,7 @@ DEFAULT_EXCLUDED_DIRECTORIES = {
     "__pycache__",
     "node_modules",
     ".pio",
+    "build_upload.ps1",
 }
 
 LANGUAGE_HINTS = {

@@ -82,9 +82,11 @@ Po starcie aplikacja czeka 200 ms, loguje start przez SEGGER RTT, inicjalizuje
 GPIO i sprawdza gotowość LIS2DH oraz sterownika PWM. Gdy czujnik jest gotowy,
 wykonuje jeden odczyt `SENSOR_CHAN_ACCEL_XYZ` i zapisuje X/Y/Z do RTT.
 
-Po inicjalizacji zielony kanał świeci przez 150 ms. Następnie aplikacja przechodzi
-do spokojnej pętli bez powtarzanego odczytu czujnika. Błąd gotowości LIS2DH jest
-sygnalizowany czerwonym kanałem. Gotowość PWM i stan przycisków nie są
+Po inicjalizacji, gdy czujnik jest gotowy, zielony kanał świeci przez 150 ms.
+Błąd gotowości LIS2DH jest sygnalizowany czerwonym kanałem przez 500 ms, po czym
+wszystkie kanały są gaszone i zielony pulser nie jest uruchamiany. Po inicjalizacji
+aplikacja przechodzi do spokojnej pętli bez powtarzanego odczytu czujnika.
+Gotowość PWM i stan przycisków nie są
 automatycznie potwierdzane działaniem, a przyciski są jedynie skonfigurowane.
 
 Fizyczne działanie należy potwierdzić na płytce: obserwować zielony lub czerwony

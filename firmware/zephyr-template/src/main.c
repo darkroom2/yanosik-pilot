@@ -78,27 +78,31 @@ int main(void)
         return 0;
     }
 
-    gpio_pin_configure_dt(&led_r, GPIO_OUTPUT_INACTIVE);
-    gpio_pin_configure_dt(&led_g, GPIO_OUTPUT_INACTIVE);
-    gpio_pin_configure_dt(&led_b, GPIO_OUTPUT_INACTIVE);
-    gpio_pin_configure_dt(&btn_plus, GPIO_INPUT);
-    gpio_pin_configure_dt(&btn_minus, GPIO_INPUT);
+    if (gpio_pin_configure_dt(&led_r, GPIO_OUTPUT_INACTIVE) ||
+        gpio_pin_configure_dt(&led_g, GPIO_OUTPUT_INACTIVE) ||
+        gpio_pin_configure_dt(&led_b, GPIO_OUTPUT_INACTIVE) ||
+        gpio_pin_configure_dt(&btn_plus, GPIO_INPUT) ||
+        gpio_pin_configure_dt(&btn_minus, GPIO_INPUT)) {
+        LOG_ERR("Failed to configure one or more pilot GPIO pins");
+        return 0;
+    }
 
     if (!device_is_ready(accel_dev)) {
         LOG_ERR("LIS2DH accelerometer is not ready");
         set_rgb(true, false, false);
+        k_sleep(K_MSEC(500));
+        set_rgb(false, false, false);
     } else {
         LOG_INF("LIS2DH ready on I2C0 (SCL=P0.12, SDA=P0.11, ADDR=0x19)");
         log_accel_sample(accel_dev);
+        gpio_pin_set_dt(&led_g, 1);
+        k_sleep(K_MSEC(150));
+        gpio_pin_set_dt(&led_g, 0);
     }
 
     if (!device_is_ready(pwm_dev)) {
         LOG_WRN("Differential buzzer PWM is not ready");
     }
-
-    gpio_pin_set_dt(&led_g, 1);
-    k_sleep(K_MSEC(150));
-    gpio_pin_set_dt(&led_g, 0);
 
     while (1) {
         k_sleep(K_SECONDS(5));
