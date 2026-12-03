@@ -11,3 +11,5 @@ __pycache__/
 **/.clang_complete
 **/.gcc-flags.json
 **/.vscode/
+
+rtt.log
