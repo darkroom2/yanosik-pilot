@@ -78,6 +78,10 @@ beep_ms_le, beep_ms_hi
 Statusy normalnego i niższego priorytetu trafiają do kolejki ośmiu pozycji.
 Status wysoki może natychmiast zastąpić aktywną sygnalizację. Diody i PWM są
 wyłączane po każdym impulsie. Układ nie utrzymuje ciągłego RX ani połączenia.
+Dołączone ramki statusowe przechodzą przez osobny bufor wejściowy ośmiu pozycji,
+dzięki czemu kilka ramkach w jednym oknie skanowania nie nadpisuje się wzajemnie.
+Po zakończeniu ostatniego impulsu LED i PWM pozostają wyłączone; kolejny krok
+worka jest planowany tylko przy przerwie między impulsami albo kolejnym statusie.
 
 ## LIS2DH i ruch
 
