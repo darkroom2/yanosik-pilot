@@ -4,4 +4,8 @@ project(zephyr_template)
 
 target_sources(app PRIVATE
     ../src/main.c
+    ../src/status_led.c
+    ../src/buttons.c
+    ../src/ble_bthome.c
+    ../src/motion.c
 )

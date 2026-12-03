@@ -478,6 +478,11 @@ same w sobie nie potwierdzają działania radio.
 
 #### `firmware/zephyr-template`
 
+Kod źródłowy projektu jest rozdzielony na moduły: `main.c` orchestruje start,
+`status_led.c` obsługuje kolejki LED/PWM, `buttons.c` przyciski,
+`ble_bthome.c` reklamowanie i skanowanie, a `motion.c` LIS2DH. Wspólne typy
+przycisków i statusów znajdują się w `pilot_events.h`.
+
 Projekt jest szablonem Zephyr dla dedykowanej płytki pilota nRF52832
 skonfigurowanym przez PlatformIO jako `nrf52_dk`; nie jest neutralnym
 przykładem dla dowolnej płytki nRF52 DK. Overlay opisuje RGB na P0.17–P0.19,
