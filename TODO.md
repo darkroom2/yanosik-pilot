@@ -2,6 +2,13 @@
 
 ## Namierzanie pinów akcelerometru
 
+- [x] Zweryfikować na płytce start `zephyr-template`: zielony LED, gotowość
+  LIS2DH na I2C0 pod 0x19 oraz wykonanie odczytu próbki X/Y/Z do RTT.
+- [x] Włączyć `CONFIG_CBPRINTF_FP_SUPPORT=y` i przywrócić logowanie osi przez
+  `%f`/`sensor_value_to_double()`, aby RTT wyświetlał liczbowy wynik.
+- [ ] Potwierdzić schematycznie i pomiarowo napięcia VDD i VDD_IO LIS2DH oraz stan
+  podłączenia P0.07/CS i P0.08/SA0. Przed dodaniem zasilania sterowanego sprawdzić
+  ryzyko pasożytniczego zasilania przez I2C i piny przerwań.
 - [x] Potwierdzić podłączenie magistrali I2C LIS2DH:
   SCL P0.12, SDA P0.11, adres 0x19.
 - [x] Potwierdzić funkcję SA0/SDO podciągniętej do VDD_IO.
