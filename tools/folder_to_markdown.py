@@ -8,6 +8,7 @@ DEFAULT_EXCLUDED_DIRECTORIES = {
     ".venv",
     "__pycache__",
     "node_modules",
+    ".pio",
 }
 
 LANGUAGE_HINTS = {

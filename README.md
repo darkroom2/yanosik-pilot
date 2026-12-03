@@ -90,11 +90,16 @@ zarządzanie poborem energii.
 
 ### Elementy wymagające dalszej identyfikacji
 
-- Akcelerometr LIS2DH działa jako I2C pod adresem `0x19`:
-  SCL `P0.12`, SDA `P0.11`. Linia SA0/SDO jest podciągnięta do VDD_IO.
-  Sygnal wybudzenia nie został jeszcze przetestowany.
-- Potwierdzone piny przycisków to P0.14 i P0.15; szczegółowe role przycisków
-  `+`/`-` w docelowym firmware pozostają do ustalenia.
+- Akcelerometr LIS2DH jest opisany jako I2C pod adresem `0x19`:
+  SCL `P0.12`, SDA `P0.11`; linia SA0/SDO jest podciągnięta do VDD_IO.
+  `firmware/zephyr-template` nie steruje P0.08 i deklaruje ten sam adres
+  `0x19`, aby uniknąć nadpisywania możliwego podciągnięcia hardware'owego.
+  Napięcie zasilania czujnika i stan połączeń CS/SA0 wymagają potwierdzenia
+  na schemacie. Sygnał wybudzenia nie został jeszcze przetestowany.
+- Tabela pinów powyżej przypisuje przyciski do P0.13 i P0.14. Niektóre testy
+  firmware konfigurują P0.14/P0.15 jako przyciski; jest to konfiguracja danego
+  testu, a nie potwierdzenie fizycznego połączenia obu przycisków na płytce.
+  Szczegółowe role `+`/`-` w docelowym firmware pozostają do ustalenia.
 - Nie potwierdzono istnienia obwodu NFC ani cewki NFC na płytce. nRF52832 ma
   wejścia NFC1/NFC2 na P0.09 i P0.10, ale ich obecność zależy od połączeń PCB
   i konfiguracji UICR `NFCPINS`.
@@ -473,18 +478,27 @@ same w sobie nie potwierdzają działania radio.
 
 #### `firmware/zephyr-template`
 
-Szablon jest skonfigurowany dla dedykowanej płytki pilota nRF52832 opartej na
-`nrf52_dk`. Nakładka `zephyr/app.overlay` opisuje diody RGB
-P0.17-P0.19, przyciski P0.13-P0.14, LIS2DH na I2C0 P0.11/P0.12 oraz buzzer
-różnicowy na PWM0 P0.05/P0.06. Po uruchomieniu CS LIS2DH jest ustawiany na
-wysoki, SA0 na niski, a czujnik i PWM są weryfikowane; stan logowany jest przez
-SEGGER RTT.
+Projekt jest szablonem Zephyr dla dedykowanej płytki pilota nRF52832
+skonfigurowanym przez PlatformIO jako `nrf52_dk`; nie jest neutralnym
+przykładem dla dowolnej płytki nRF52 DK. Overlay opisuje RGB na P0.17–P0.19,
+przyciski na P0.13/P0.14, LIS2DH na I2C0 P0.11/P0.12 oraz buzzer różnicowy na
+PWM0 P0.05/P0.06. CS czujnika jest ustawiane wysoko, a P0.08/SA0 nie jest
+sterowane przez firmware; węzeł LIS2DH deklaruje adres I2C `0x19`, zgodnie z
+pozostałymi projektami i fizycznym podciągnięciem opisanym dla płytki.
 
-Projekt `firmware/zephyr-template` jest neutralnym szablonem aplikacji Zephyr
-dla płytki nRF52 DK. Po uruchomieniu loguje komunikat startowy przez SEGGER
-RTT i miga zieloną diodą przez 150 ms. Nie zawiera stosu Bluetooth ani logiki
-konkretnego urządzenia, dzięki czemu można go skopiować jako punkt startowy
-nowego projektu firmware.
+Aplikacja loguje start przez SEGGER RTT, konfiguruje GPIO przycisków i LED,
+sprawdza gotowość LIS2DH oraz PWM, po czym miga zielonym kanałem przez 150 ms
+i po jednym odczycie Z/X/Y pozostaje w spokojnej pętli. Peryferia są opisane
+we własnych węzłach DeviceTree `gpio-leds` i `gpio-keys`, niezależnie od
+aliasów bazowej płytki DK. I2C ma wewnętrzne podciąganie `bias-pull-up`, a
+LIS2DH działa jawnie w trybie pollingowym `CONFIG_LIS2DH_TRIGGER_NONE=y`.
+Szczegóły pinów, adresu I2C i zakresu weryfikacji znajdują się w
+[`docs/hardware.md`](firmware/zephyr-template/docs/hardware.md).
+
+Potwierdzono sprzętowo zielony błysk po starcie oraz logi RTT:
+`LIS2DH ready on I2C0 (SCL=P0.12, SDA=P0.11, ADDR=0x19)` i jeden odczyt
+X/Y/Z. Formatowanie zmiennoprzecinkowe `%f` jest obsługiwane przez
+`CONFIG_CBPRINTF_FP_SUPPORT=y`.
 
 Skopiuj cały katalog `firmware/zephyr-template`, nadaj mu nazwę nowego projektu
 i zaktualizuj `project(...)` w `zephyr/CMakeLists.txt`. Własne moduły dodawaj
@@ -496,6 +510,26 @@ Zbuduj szablon środowiskiem `nrf52_dk`:
 ```powershell
 uv run pio run --project-dir firmware\zephyr-template -e nrf52_dk
 ```
+
+Można też zbudować i wgrać cały obraz przez jeden skrypt PowerShell:
+
+```powershell
+.\firmware\zephyr-template\build_upload.ps1
+```
+
+Domyślny adres ESP32 to `192.168.1.122`. Inny host można podać parametrem:
+
+```powershell
+.\firmware\zephyr-template\build_upload.ps1 -HostAddress 192.168.1.50
+```
+
+Skrypt inicjalizuje SWD, kasuje flash, buduje firmware, wysyła
+`zephyr.bin` przez `flash_file_direct`, resetuje nRF52832 i odczytuje
+logi SEGGER RTT przez `tools/read_rtt_logs.py`. Wyjście skryptu jest
+podzielone na numerowane sekcje, a odpowiedzi ESP32 mają prefiks `ESP32:`.
+Opcja
+`-SkipErase` pomija kasowanie, ale zwykle należy ją używać tylko
+świadomie dla danych firmware, które nie wymagają pełnego wymazania.
 
 Wynikowy plik BIN:
 
