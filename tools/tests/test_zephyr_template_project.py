@@ -11,13 +11,14 @@ class ZephyrTemplateProject(unittest.TestCase):
         cmake = (self.project / "zephyr" / "CMakeLists.txt").read_text()
 
         self.assertIn("project(zephyr_template)", cmake)
-        self.assertIn("target_sources(app PRIVATE ../src/main.c)", cmake)
+        self.assertIn("target_sources(app PRIVATE", cmake)
+        self.assertIn("../src/main.c", cmake)
         self.assertNotIn("nrf52_ble", cmake)
 
     def test_application_uses_led_alias_and_rtt_logging(self):
         main = (self.project / "src" / "main.c").read_text()
 
-        self.assertIn("LOG_MODULE_REGISTER(template, LOG_LEVEL_INF)", main)
+        self.assertIn("LOG_MODULE_REGISTER(pilot, LOG_LEVEL_INF)", main)
         self.assertIn("GPIO_DT_SPEC_GET(DT_ALIAS(led_red), gpios)", main)
         self.assertIn("GPIO_DT_SPEC_GET(DT_ALIAS(led_green), gpios)", main)
         self.assertIn("GPIO_DT_SPEC_GET(DT_ALIAS(led_blue), gpios)", main)
@@ -37,21 +38,21 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("GPIO_OUTPUT_INACTIVE", main)
         self.assertNotIn("accel_sa0", main)
         self.assertIn("k_msleep(200)", main)
-        self.assertIn("sensor_sample_fetch(dev)", main)
-        self.assertIn("SENSOR_CHAN_ACCEL_XYZ", main)
-        self.assertIn("sensor_value_to_double(&val[0])", main)
-        self.assertIn("k_sleep(K_SECONDS(5))", main)
-        self.assertNotIn("ble_", main)
+        self.assertIn("I2C_DT_SPEC_GET(DT_ALIAS(accel0))", main)
+        self.assertIn("init_lis2dh_interrupt", main)
+        self.assertIn("k_sleep(K_FOREVER)", main)
+        self.assertIn("bt_enable(NULL)", main)
+        self.assertNotIn("#if defined(CONFIG_BT)", main)
 
     def test_accelerometer_error_blinks_red_without_green_pulse(self):
         main = (self.project / "src" / "main.c").read_text()
-        accelerometer_block = main.split("if (!device_is_ready(accel_dev)) {", 1)[1]
+        accelerometer_block = main.split("if (!accel_ready) {", 1)[1]
         failure_block = accelerometer_block.split("} else {", 1)[0]
 
-        self.assertIn("set_rgb(true, false, false)", failure_block)
-        self.assertIn("set_rgb(false, false, false)", failure_block)
-        self.assertNotIn("set_rgb(false, true, false)", failure_block)
-        self.assertNotIn("gpio_pin_set_dt(&led_g, 1)", failure_block)
+        self.assertIn("rgb_mask = BIT(0)", failure_block)
+        self.assertIn("blinks = 3U", failure_block)
+        self.assertIn("trigger_status(&error_status)", failure_block)
+        self.assertNotIn("rgb_mask = BIT(1)", failure_block)
 
     def test_configuration_enables_rtt_and_disables_uart_console(self):
         prj_conf = (self.project / "zephyr" / "prj.conf").read_text()
@@ -77,6 +78,11 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("CONFIG_LIS2DH=y", prj_conf)
         self.assertIn("CONFIG_LIS2DH_TRIGGER_NONE=y", prj_conf)
         self.assertIn("CONFIG_PWM=y", prj_conf)
+        self.assertIn("CONFIG_BT=y", prj_conf)
+        self.assertIn("CONFIG_BT_BROADCASTER=y", prj_conf)
+        self.assertIn("CONFIG_BT_PERIPHERAL=y", prj_conf)
+        self.assertIn("CONFIG_BT_OBSERVER=y", prj_conf)
+        self.assertIn('CONFIG_BT_DEVICE_NAME="nRF52_Pilot"', prj_conf)
         self.assertNotIn("CONFIG_LIS2DH_TRIGGER_GLOBAL_THREAD=y", prj_conf)
         self.assertIn("CONFIG_LOG_BUFFER_SIZE=2048", prj_conf)
         self.assertNotIn("CONFIG_PM_DEVICE_RUNTIME=y", prj_conf)
@@ -119,6 +125,37 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("framework = zephyr", platformio)
         self.assertIn("post:post_build_bin.py", platformio)
         self.assertTrue((self.project / "post_build_bin.py").is_file())
+
+    def test_application_implements_button_pwm_and_accel_interaction(self):
+        main = (self.project / "src" / "main.c").read_text()
+
+        self.assertIn("DEBOUNCE_MS", main)
+        self.assertIn("DOUBLE_CLICK_MS", main)
+        self.assertIn("LONG_PRESS_MS", main)
+        self.assertIn("STATUS_QUEUE_SIZE", main)
+        self.assertIn("BTHOME_BURST_COUNT", main)
+        self.assertIn("BT_DATA_SVC_DATA16", main)
+        self.assertIn("0x3A", main)
+        self.assertIn("0x21, 0x09", main)
+        self.assertIn("0x32, 0x18", main)
+        self.assertIn("0x33, 0x02", main)
+        self.assertIn("MOTION_SCAN_COOLDOWN_MS", main)
+        self.assertIn("BT_LE_ADV_PARAM", main)
+        self.assertIn("GPIO_INT_EDGE_BOTH", main)
+        self.assertIn("K_MSEC(DEBOUNCE_MS)", main)
+        self.assertIn("K_MSEC(DOUBLE_CLICK_MS)", main)
+        self.assertIn("K_MSEC(LONG_PRESS_MS)", main)
+        self.assertIn("BTN_EVT_SINGLE", main)
+        self.assertIn("BTN_EVT_DOUBLE", main)
+        self.assertIn("BTN_EVT_LONG", main)
+        self.assertIn("status_enqueue", main)
+        self.assertIn("status_dequeue", main)
+        self.assertIn("trigger_status", main)
+        self.assertIn("pwm_set(pwm_dev, PWM_CHANNEL, 0U, 0U, PWM_POLARITY_NORMAL)", main)
+        self.assertIn("k_work_init_delayable(&beep_stop_work", main)
+        self.assertIn("k_work_init_delayable(&led_step_work", main)
+        self.assertIn("struct status_cmd", main)
+        self.assertIn("PRIO_HIGH", main)
 
     def test_project_has_build_upload_script(self):
         script = (self.project / "build_upload.ps1").read_text()
