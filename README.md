@@ -487,13 +487,33 @@ sterowane przez firmware; węzeł LIS2DH deklaruje adres I2C `0x19`, zgodnie z
 pozostałymi projektami i fizycznym podciągnięciem opisanym dla płytki.
 
 Aplikacja loguje start przez SEGGER RTT, konfiguruje GPIO przycisków i LED,
-sprawdza gotowość LIS2DH oraz PWM, po czym miga zielonym kanałem przez 150 ms
-i po jednym odczycie Z/X/Y pozostaje w spokojnej pętli. Peryferia są opisane
-we własnych węzłach DeviceTree `gpio-leds` i `gpio-keys`, niezależnie od
-aliasów bazowej płytki DK. I2C ma wewnętrzne podciąganie `bias-pull-up`, a
-LIS2DH działa jawnie w trybie pollingowym `CONFIG_LIS2DH_TRIGGER_NONE=y`.
-Szczegóły pinów, adresu I2C i zakresu weryfikacji znajdują się w
-[`docs/hardware.md`](firmware/zephyr-template/docs/hardware.md).
+sprawdza gotowość LIS2DH oraz PWM i programowo konfiguruje wake-on-motion na
+INT1/P0.03. Przyciski `+` i `-` obsługują pojedyncze kliknięcie, dwuklik i
+przytrzymanie z debounce 50 ms, oknem dwukliku 280 ms i progiem przytrzymania
+700 ms. Zdarzenia są nadawane jako standardowy BTHome v2 dla obiektu przycisku
+(0x3A) z dodatkowymi manufacturer data rozróżniającymi przycisk.
+
+Co 5 minut firmware otwiera 200 ms pasywnego skanowania BLE i parsuje własną
+ramkę statusową Home Assistant. Kolejka ośmiu statusów obsługuje priorytet,
+maskę RGB, liczbę błysków, częstotliwość i czas buzzera. Nie utrzymuje stałego
+połączenia ani ciągłego RX. Peryferia są opisane w własnych węzłach DeviceTree
+`gpio-leds` i `gpio-keys`, niezależnie od aliasów bazowej płytki DK. I2C ma
+wewnętrzne podciąganie `bias-pull-up`. Szczegóły ramki i konfiguracji LIS2DH
+znajdują się w [`docs/hardware.md`](firmware/zephyr-template/docs/hardware.md).
+
+Szablon zawiera też maszynę stanów dla pojedynczego, podwójnego i długiego
+naciśnięcia obu przycisków oraz priorytetową kolejkę krótkich komunikatów LED
+i buzzera. Działanie przycisków nadal jest aktualną implementacją szablonu;
+zachowanie dwukierunkowe z Home Assistant wymaga osobnego wyboru transportu i nie
+wynika z samego formatu BTHome. BTHome jest głównie formatem rozgłoszeniowym,
+natomiast odbiór statusu może używać krótkiego okna skanowania lub własnego
+serwisu GATT połączonego na żądanie.
+
+`P0.03/INT1` LIS2DH jest zadeklarowany jako opcjonalne wyjście przerwania w
+overlay. Sprzętowa konfiguracja rejestrów przerwań LIS2DH i potwierdzenie
+wybudzania ruchu pozostają do wykonania. Peryferia są ograniczone do krótkich
+impulsów, a głębokie uśpienie, tryb System OFF i finalne limity poboru wymagają
+następnych pomiarów na płytce.
 
 Potwierdzono sprzętowo zielony błysk po starcie oraz logi RTT:
 `LIS2DH ready on I2C0 (SCL=P0.12, SDA=P0.11, ADDR=0x19)` i jeden odczyt

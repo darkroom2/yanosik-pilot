@@ -16,6 +16,15 @@
   dominacja X -> czerwony, Y -> zielony, Z -> niebieski.
 - [ ] Odszukać i potwierdzić sygnał wybudzenia akcelerometru, jeśli jest podłączony
   do INT1/INT2 lub innemu pinowi nRF52.
+- [ ] Skonfigurować LIS2DH w urządzeniu, aby zdarzenie ruchu było raportowane na
+  INT1/P0.03, i potwierdzić przerwanie w `firmware/zephyr-template`.
+- [ ] Zaimplementować i przetestować pojedynczy/dwukrotny/długi stan przycisku
+  oraz priorytetową kolejkę LED/buzzera; obecny szkielek jest skompilowany, ale
+  wymagane jest potwierdzenie sprzętowe obu przycisków.
+- [ ] Dodać dostarczony i testowalny format przychodzącego statusu BLE: zdefiniować
+  bezpieczne limity wartości, parsowanie, priorytety i zachowanie po utracie pakietu.
+- [ ] Wybierać między krótkim skanowaniem a GATT/connectable. Nie zakładać
+  ciągłego skanowania ani że BTHome obsługuje dowolne komendy w obie strony.
 - [ ] Zweryfikować sprzętowo SYSTEM OFF i wybudzanie ruchem w projekcie
   `firmware/accelerometer-wake-test`: zmierzyć pobór całej płytki i potwierdzić,
   że ruch podnosi P0.03 i wybudza nRF52832, oraz sprawdzić odczyt historii FIFO
