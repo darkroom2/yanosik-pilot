@@ -10,7 +10,6 @@ LOG_MODULE_DECLARE(pilot);
 
 #define PWM_CHANNEL       0U
 #define STATUS_QUEUE_SIZE 8U
-#define STATUS_INPUT_QUEUE_SIZE 8U
 #define STATUS_ON_MS      70U
 #define STATUS_GAP_MS     90U
 
@@ -34,6 +33,7 @@ static struct status_cmd active_status;
 static uint8_t active_blinks;
 static bool active_led_phase;
 static uint8_t active_prio;
+static bool active_status_present;
 static struct k_spinlock status_lock;
 
 static bool pwm_ready;
@@ -110,8 +110,9 @@ static void start_status_locked(const struct status_cmd *cmd)
 {
     active_status = *cmd;
     active_prio = cmd->prio;
-    active_blinks = cmd->blinks == 0U ? 1U : cmd->blinks;
+    active_blinks = cmd->blinks;
     active_led_phase = false;
+    active_status_present = true;
 }
 
 static bool status_complete(struct status_cmd *next)
@@ -121,6 +122,7 @@ static bool status_complete(struct status_cmd *next)
         active_status = (struct status_cmd){0};
         active_blinks = 0U;
         active_led_phase = false;
+        active_status_present = false;
         return false;
     }
 
@@ -161,7 +163,6 @@ static void led_step_handler(struct k_work *work)
     }
     k_spin_unlock(&status_lock, key);
 
-    stop_pwm();
     set_rgb(false, false, false);
     if (has_gap) {
         k_work_reschedule(&led_step_work, K_MSEC(STATUS_GAP_MS));
@@ -175,11 +176,16 @@ void trigger_status(const struct status_cmd *cmd)
     if (cmd == NULL) {
         return;
     }
+    if (cmd->blinks < 1U || cmd->blinks > 8U ||
+        cmd->beep_freq_hz > 5000U || cmd->beep_ms > 500U) {
+        LOG_WRN("Rejected invalid status command");
+        return;
+    }
 
     bool need_kick = false;
     bool cancel_active = false;
     k_spinlock_key_t key = k_spin_lock(&status_lock);
-    if (cmd->prio >= active_prio) {
+    if (!active_status_present || cmd->prio > active_prio) {
         start_status_locked(cmd);
         need_kick = true;
         cancel_active = true;

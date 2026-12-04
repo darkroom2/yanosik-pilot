@@ -2,7 +2,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
-#include <zephyr/drivers/sensor.h>
 #include <zephyr/logging/log.h>
 
 #include "motion.h"
@@ -16,8 +15,6 @@ LOG_MODULE_DECLARE(pilot);
 
 static const struct gpio_dt_spec accel_int1 =
     GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), accel_int1_gpios);
-static const struct device *const accel_dev =
-    DEVICE_DT_GET(DT_ALIAS(accel0));
 static const struct i2c_dt_spec accel_i2c =
     I2C_DT_SPEC_GET(DT_ALIAS(accel0));
 
@@ -77,6 +74,8 @@ static void accel_int1_handler(struct k_work *work)
         LOG_DBG("LIS2DH INT1 source=0x%02x", src);
     }
 
+    ble_bthome_burst_motion_event(MOTION_EVT_MOVE);
+
     struct status_cmd motion = {
         .prio = PRIO_LOW,
         .rgb_mask = BIT(1) | BIT(2),
@@ -103,7 +102,7 @@ int motion_init(void)
     k_work_init(&accel_int1_work, accel_int1_handler);
     k_work_init(&motion_scan_work, motion_scan_handler);
 
-    if (!device_is_ready(accel_dev)) {
+    if (!device_is_ready(accel_i2c.bus)) {
         struct status_cmd error_status = {
             .prio = PRIO_HIGH,
             .rgb_mask = BIT(0),

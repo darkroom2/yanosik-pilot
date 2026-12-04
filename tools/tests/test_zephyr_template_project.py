@@ -77,7 +77,6 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("gpio_is_ready_dt(&led_b)", status_led)
         self.assertIn("gpio_is_ready_dt(&btn_plus)", buttons)
         self.assertIn("gpio_is_ready_dt(&btn_minus)", buttons)
-        self.assertIn("DEVICE_DT_GET(DT_ALIAS(accel0))", motion)
         self.assertIn("DEVICE_DT_GET(DT_ALIAS(buzzer_pwm))", status_led)
         self.assertIn("GPIO_OUTPUT_ACTIVE", main)
         self.assertIn("GPIO_OUTPUT_INACTIVE", status_led)
@@ -91,7 +90,9 @@ class ZephyrTemplateProject(unittest.TestCase):
 
     def test_accelerometer_error_blinks_red_without_green_pulse(self):
         motion = (self.project / "src" / "motion.c").read_text()
-        failure_block = motion.split("if (!device_is_ready(accel_dev))", 1)[1]
+        failure_block = motion.split("struct status_cmd error_status", 1)[1].split(
+            "return -ENODEV;", 1
+        )[0]
 
         self.assertIn("rgb_mask = BIT(0)", failure_block)
         self.assertIn("blinks = 3U", failure_block)
@@ -118,14 +119,15 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("CONFIG_GPIO=y", prj_conf)
         self.assertIn("CONFIG_CONSOLE=y", prj_conf)
         self.assertIn("CONFIG_I2C=y", prj_conf)
-        self.assertIn("CONFIG_SENSOR=y", prj_conf)
-        self.assertIn("CONFIG_LIS2DH=y", prj_conf)
-        self.assertIn("CONFIG_LIS2DH_TRIGGER_NONE=y", prj_conf)
+        self.assertNotIn("CONFIG_SENSOR=y", prj_conf)
+        self.assertNotIn("CONFIG_LIS2DH=y", prj_conf)
+        self.assertNotIn("CONFIG_LIS2DH_TRIGGER_NONE=y", prj_conf)
         self.assertIn("CONFIG_PWM=y", prj_conf)
         self.assertIn("CONFIG_BT=y", prj_conf)
         self.assertIn("CONFIG_BT_BROADCASTER=y", prj_conf)
         self.assertNotIn("CONFIG_BT_PERIPHERAL=y", prj_conf)
         self.assertIn("CONFIG_BT_OBSERVER=y", prj_conf)
+        self.assertIn("CONFIG_BT_PRIVACY=n", prj_conf)
         self.assertIn('CONFIG_BT_DEVICE_NAME="nRF52_Pilot"', prj_conf)
         self.assertNotIn("CONFIG_LIS2DH_TRIGGER_GLOBAL_THREAD=y", prj_conf)
         self.assertIn("CONFIG_LOG_BUFFER_SIZE=2048", prj_conf)
@@ -218,13 +220,27 @@ class ZephyrTemplateProject(unittest.TestCase):
     def test_bthome_burst_advertises_all_packets_before_stopping(self):
         ble = (self.project / "src" / "ble_bthome.c").read_text()
 
-        self.assertIn("bthome_burst_packets >= BTHOME_BURST_COUNT", ble)
         bthome_handler = ble.split("static void bthome_burst_handler", 1)[1].split(
             "void ble_bthome_burst_button_event", 1
         )[0]
-        self.assertIn("if (bthome_burst_packets >= BTHOME_BURST_COUNT)", bthome_handler)
-        self.assertIn("bt_le_adv_stop()", bthome_handler)
-        self.assertIn("K_MSEC(BTHOME_BURST_MS)", bthome_handler)
+        self.assertIn("packets >= request.repeat_count", bthome_handler)
+        self.assertIn("stop_advertising()", bthome_handler)
+        self.assertIn("K_MSEC(interval_ms)", bthome_handler)
+
+        self.assertIn("build_bthome_ad", bthome_handler)
+        ble_source = ble
+        self.assertIn("svc_data[4] = request->packet_id", ble_source)
+        self.assertIn("0x3A", ble_source)
+        self.assertIn("request->payload.button.plus ? button_event : 0x00U", ble_source)
+        self.assertIn("request->payload.button.plus ? 0x00U : button_event", ble_source)
+        self.assertIn("BT_LE_ADV_OPT_USE_IDENTITY", bthome_handler)
+        self.assertIn("bthome_packet_id++", ble)
+
+        self.assertIn("svc_data_len = 7U", ble)
+        self.assertIn("svc_data_len = 9U", ble)
+        self.assertIn("ad[1].data_len = svc_data_len", ble)
+        self.assertNotIn("Legacy button layout", ble)
+        self.assertNotIn("ble_bthome_burst_accelerometer_event", ble)
 
     def test_status_scan_commands_use_ring_buffer_and_burst_restart_cancels_stop(self):
         ble = (self.project / "src" / "ble_bthome.c").read_text()
@@ -235,10 +251,13 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("status_input_dequeue", ble)
         self.assertNotIn("pending_status_valid", ble)
 
-        burst = ble.split("void ble_bthome_burst_button_event", 1)[1].split(
+        burst = ble.split("static void start_burst", 1)[1].split(
             "static bool status_ad_callback", 1
         )[0]
         self.assertIn("k_work_cancel_delayable(&bthome_burst_stop_work)", burst)
+        self.assertIn("bool abort_scan = false", ble)
+        self.assertIn("abort_scan = cancel_requested || burst_active", ble)
+        self.assertIn("scan_active = !abort_scan", ble)
 
     def test_led_cycle_ends_without_unconditional_restart(self):
         status_led = (self.project / "src" / "status_led.c").read_text()
@@ -249,6 +268,75 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("bool has_next_status", handler)
         self.assertIn("active_blinks == 0U", handler)
         self.assertIn("else if (has_next_status)", handler)
+        self.assertNotIn("stop_pwm();\n    set_rgb(false, false, false)", handler)
+
+    def test_status_frame_rejects_zero_and_out_of_range_blinks_and_beep(self):
+        ble = (self.project / "src" / "ble_bthome.c").read_text()
+
+        self.assertIn("cmd.blinks < 1U", ble)
+        self.assertIn("cmd.blinks > 8U", ble)
+        self.assertIn("cmd.beep_ms < 1U", ble)
+        self.assertIn("cmd.beep_ms > 500U", ble)
+        self.assertIn("cmd.beep_freq_hz < 1U", ble)
+
+    def test_accel_int1_keeps_no_dts_pull_configuration(self):
+        overlay = (self.project / "zephyr" / "app.overlay").read_text()
+        motion = (self.project / "src" / "motion.c").read_text()
+
+        self.assertIn("accel-int1-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>", overlay)
+        int1_property = overlay.split("accel-int1-gpios", 1)[1].split(";", 1)[0]
+        self.assertNotIn("GPIO_PULL_", int1_property)
+        self.assertNotIn("GPIO_PULL_UP", motion)
+        self.assertNotIn("GPIO_PULL_DOWN", motion)
+
+    def test_radio_burst_and_scan_state_are_serialized(self):
+        ble = (self.project / "src" / "ble_bthome.c").read_text()
+
+        self.assertIn("static struct k_spinlock radio_lock;", ble)
+        self.assertIn("burst_active", ble)
+        self.assertIn("scan_active", ble)
+        self.assertIn("adv_active", ble)
+        self.assertIn("k_spin_lock(&radio_lock", ble)
+        self.assertIn("k_work_cancel_delayable(&scan_stop_work)", ble)
+
+    def test_radio_burst_state_uses_generation_and_radio_lock(self):
+        ble = (self.project / "src" / "ble_bthome.c").read_text()
+
+        for name in (
+            "struct bthome_burst_request",
+            "bthome_burst_request",
+            "bthome_packet_id",
+            "bthome_burst_generation",
+        ):
+            self.assertIn(name, ble)
+        self.assertIn("bthome_packet_id++", ble)
+        self.assertIn("bthome_burst_generation++", ble)
+
+    def test_status_scan_retries_busy_with_short_interval(self):
+        ble = (self.project / "src" / "ble_bthome.c").read_text()
+
+        self.assertIn("STATUS_SCAN_RETRY_MS", ble)
+        self.assertIn("ret == -EBUSY", ble)
+        self.assertIn("K_MSEC(STATUS_SCAN_RETRY_MS)", ble)
+        self.assertIn("STATUS_SCAN_INTERVAL", ble)
+
+    def test_status_scan_start_supports_cancel_during_start(self):
+        ble = (self.project / "src" / "ble_bthome.c").read_text()
+
+        self.assertIn("scan_cancel_requested", ble)
+        self.assertIn("if (scan_starting)", ble)
+        self.assertIn("bt_le_scan_start(&scan_param, device_found)", ble)
+        self.assertIn("cancel_requested || burst_active", ble)
+        self.assertIn("bt_le_scan_stop()", ble)
+
+    def test_status_priority_does_not_preempt_equal_priority(self):
+        status_led = (self.project / "src" / "status_led.c").read_text()
+        trigger_status = status_led.split("void trigger_status", 1)[1].split(
+            "int status_led_init", 1
+        )[0]
+
+        self.assertIn("!active_status_present || cmd->prio > active_prio", trigger_status)
+        self.assertIn("active_status_present", status_led)
 
     def test_pwm_and_status_queue_error_paths_are_diagnosed(self):
         status_led = (self.project / "src" / "status_led.c").read_text()
