@@ -9,6 +9,10 @@ enum btn_event_type {
     BTN_EVT_LONG = 3,
 };
 
+enum motion_event_type {
+    MOTION_EVT_MOVE = 1,
+};
+
 enum alert_prio {
     PRIO_LOW = 0,
     PRIO_NORMAL = 1,

@@ -497,6 +497,11 @@ INT1/P0.03. Przyciski `+` i `-` obsługują pojedyncze kliknięcie, dwuklik i
 przytrzymanie z debounce 50 ms, oknem dwukliku 280 ms i progiem przytrzymania
 700 ms. Zdarzenia są nadawane jako standardowy BTHome v2 dla obiektu przycisku
 (0x3A) z dodatkowymi manufacturer data rozróżniającymi przycisk.
+Ramka BTHome zawiera również pole `0x00` z 8-bitowym `packet_id`, zwiększanym
+przy każdym nowym zdarzeniu i wspólnym dla czterech reklam jednego burstu.
+Dwukrotne pole `0x3A` (`Button`) rozróżnia przycisk `+` (pierwszy obiekt)
+od przycisku `-` (drugi obiekt); nieaktywny przycisk ma `0x00`.
+Reklamy wymuszają tożsamość urządzenia, bez rotacji adresu prywatnego.
 
 Co 5 minut firmware otwiera 200 ms pasywnego skanowania BLE i parsuje własną
 ramkę statusową Home Assistant. Kolejka ośmiu statusów obsługuje priorytet,
