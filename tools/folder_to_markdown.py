@@ -70,29 +70,30 @@ def collect_text_files(
     output_resolved = output_file.resolve() if output_file else None
     files: list[tuple[str, Path]] = []
 
-    for path in input_dir.rglob("*"):
-        if not path.is_file():
-            continue
-
-        relative = path.relative_to(input_dir)
-        try:
-            resolved_relative = path.resolve().relative_to(input_dir)
-            if resolved_relative.as_posix() != relative.as_posix():
+    if not include_paths:
+        for path in input_dir.rglob("*"):
+            if not path.is_file():
                 continue
-        except (OSError, RuntimeError, ValueError):
-            continue
-        if any(part in DEFAULT_EXCLUDED_DIRECTORIES for part in relative.parts):
-            continue
-        if output_resolved is not None and path.resolve() == output_resolved:
-            continue
-        if not is_text_file(path):
-            continue
 
-        relative_posix = relative.as_posix()
-        if matches_exclude(relative_posix, exclude_patterns):
-            continue
+            relative = path.relative_to(input_dir)
+            try:
+                resolved_relative = path.resolve().relative_to(input_dir)
+                if resolved_relative.as_posix() != relative.as_posix():
+                    continue
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if any(part in DEFAULT_EXCLUDED_DIRECTORIES for part in relative.parts):
+                continue
+            if output_resolved is not None and path.resolve() == output_resolved:
+                continue
+            if not is_text_file(path):
+                continue
 
-        files.append((relative_posix, path))
+            relative_posix = relative.as_posix()
+            if matches_exclude(relative_posix, exclude_patterns):
+                continue
+
+            files.append((relative_posix, path))
 
     for include_path in include_paths:
         candidate = Path(include_path)

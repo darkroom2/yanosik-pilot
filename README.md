@@ -180,6 +180,8 @@ Domyślnie pomijane są katalogi `.git`, `.venv`, `__pycache__` i
 można podać wielokrotnie opcją `--exclude`, np. `--exclude "*.log"`.
 Poszczególne pliki można również dodać lub ponownie uwzględnić wielokrotnie
 opcją `--include`, np. `--include README.md --include "../../notes.txt"`.
+Gdy podano co najmniej jeden `--include`, `--include` działa jako lista
+dozwolonych plików i tylko te wskazane pliki są umieszczane w Markdownie.
 Bez opcji `-o` skrypt tworzy plik obok folderu wejściowego, np. dla
 `C:\Users\Admin\DEV\repo` będzie to `C:\Users\Admin\DEV\repo.md`.
 

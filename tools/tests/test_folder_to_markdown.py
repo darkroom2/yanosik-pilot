@@ -96,6 +96,7 @@ class FolderToMarkdownHelpers(unittest.TestCase):
             root = Path(temp_dir)
             source = root / "included.log"
             source.write_text("included\n", encoding="utf-8")
+            (root / "unlisted.txt").write_text("unlisted\n", encoding="utf-8")
 
             files = folder_to_markdown.collect_text_files(
                 root,
