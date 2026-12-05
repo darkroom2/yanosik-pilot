@@ -29,6 +29,103 @@ class FakeBleListener:
 
 
 class RunBenchScenarioTests(unittest.TestCase):
+    def test_check_no_rtt_errors_rejects_errors_and_warnings(self):
+        self.assertTrue(
+            run_bench_scenario.check_no_rtt_errors("Accepted Home Assistant status frame")
+        )
+        self.assertFalse(
+            run_bench_scenario.check_no_rtt_errors("<err> failed\n")
+        )
+        self.assertFalse(
+            run_bench_scenario.check_no_rtt_errors("<wrn> something failed\n")
+        )
+
+    def test_plt1_queue_launches_normal_green_then_blue_frames(self):
+        processes = [
+            SimpleNamespace(wait=lambda timeout=None: None, poll=lambda: 0),
+            SimpleNamespace(wait=lambda timeout=None: None, poll=lambda: 0),
+        ]
+        with TemporaryDirectory() as temp_dir:
+            with patch.object(run_bench_scenario, "dump_rtt", side_effect=[
+                "old queue",
+                "Accepted Home Assistant status frame\nAccepted Home Assistant status frame",
+            ]), patch.object(run_bench_scenario.time, "sleep"), patch.object(
+                run_bench_scenario.subprocess,
+                "Popen",
+                side_effect=processes,
+            ) as popen:
+                result = run_bench_scenario.scenario_plt1_queue(
+                    "127.0.0.1",
+                    Path(temp_dir),
+                    duration=2.0,
+                    gap=0.5,
+                )
+
+        self.assertTrue(result)
+        commands = [call.args[0] for call in popen.call_args_list]
+        self.assertEqual(commands[0][commands[0].index("--prio") + 1], "1")
+        self.assertEqual(commands[0][commands[0].index("--rgb") + 1], "2")
+        self.assertEqual(commands[0][commands[0].index("--blinks") + 1], "3")
+        self.assertEqual(commands[0][commands[0].index("--freq") + 1], "660")
+        self.assertEqual(commands[0][commands[0].index("--ms") + 1], "120")
+        self.assertEqual(commands[1][commands[1].index("--prio") + 1], "1")
+        self.assertEqual(commands[1][commands[1].index("--rgb") + 1], "4")
+        self.assertEqual(commands[1][commands[1].index("--blinks") + 1], "2")
+        self.assertEqual(commands[1][commands[1].index("--freq") + 1], "1046")
+        self.assertEqual(commands[1][commands[1].index("--ms") + 1], "120")
+
+    def test_plt1_preempt_launches_low_red_then_high_yellow_frames(self):
+        processes = [
+            SimpleNamespace(wait=lambda timeout=None: None, poll=lambda: 0),
+            SimpleNamespace(wait=lambda timeout=None: None, poll=lambda: 0),
+        ]
+        with TemporaryDirectory() as temp_dir:
+            with patch.object(run_bench_scenario, "dump_rtt", side_effect=[
+                "old preempt",
+                "Accepted Home Assistant status frame\nAccepted Home Assistant status frame",
+            ]), patch.object(run_bench_scenario.time, "sleep"), patch.object(
+                run_bench_scenario.subprocess,
+                "Popen",
+                side_effect=processes,
+            ) as popen:
+                result = run_bench_scenario.scenario_plt1_preempt(
+                    "127.0.0.1",
+                    Path(temp_dir),
+                    duration=3.0,
+                    gap=0.7,
+                )
+
+        self.assertTrue(result)
+        commands = [call.args[0] for call in popen.call_args_list]
+        self.assertEqual(commands[0][commands[0].index("--prio") + 1], "0")
+        self.assertEqual(commands[0][commands[0].index("--rgb") + 1], "1")
+        self.assertEqual(commands[0][commands[0].index("--blinks") + 1], "8")
+        self.assertEqual(commands[0][commands[0].index("--freq") + 1], "440")
+        self.assertEqual(commands[0][commands[0].index("--ms") + 1], "200")
+        self.assertEqual(commands[1][commands[1].index("--prio") + 1], "2")
+        self.assertEqual(commands[1][commands[1].index("--rgb") + 1], "3")
+        self.assertEqual(commands[1][commands[1].index("--blinks") + 1], "3")
+        self.assertEqual(commands[1][commands[1].index("--freq") + 1], "1320")
+        self.assertEqual(commands[1][commands[1].index("--ms") + 1], "100")
+
+    def test_latest_packet_id_and_uint8_wrap(self):
+        listener = SimpleNamespace(
+            frames=lambda: [
+                SimpleNamespace(event_type="motion", packet_id=254, rssi=-55),
+                SimpleNamespace(event_type="motion", packet_id=255, rssi=-55),
+            ]
+        )
+        first_packet_id = run_bench_scenario.latest_packet_id_for_event(
+            listener, "motion"
+        )
+        second_packet_id = 0
+        packet_ok = (
+            first_packet_id is not None
+            and second_packet_id == ((first_packet_id + 1) & 0xFF)
+        )
+        self.assertEqual(first_packet_id, 255)
+        self.assertTrue(packet_ok)
+
     def test_snapshot_delta_excludes_matching_line_present_before(self):
         before = "Button '+' event=1\nstartup\n"
         after = "Button '+' event=1\nstartup\n"

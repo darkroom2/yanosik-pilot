@@ -601,6 +601,8 @@ uv run tools/run_bench_scenario.py --host 192.168.34.14 btn-minus
 uv run tools/run_bench_scenario.py --host 192.168.34.14 motion
 uv run tools/run_bench_scenario.py --host 192.168.34.14 motion-cooldown --cooldown 30
 uv run tools/run_bench_scenario.py --host 192.168.34.14 plt1-adv --duration 5
+uv run tools/run_bench_scenario.py --host 192.168.34.14 plt1-queue --duration 2 --gap 0.5
+uv run tools/run_bench_scenario.py --host 192.168.34.14 plt1-preempt --duration 3 --gap 0.7
 ```
 
 Skróty BLE można ograniczyć adresem lub nazwą:

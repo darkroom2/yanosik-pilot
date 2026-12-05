@@ -288,6 +288,24 @@ static void test_periodic_scan_keeps_existing_stop()
                           scan_window_stop_decide(false, true));
 }
 
+static void test_motion_scan_retries_busy_until_limit()
+{
+    TEST_ASSERT_EQUAL_INT(MOTION_SCAN_START_RETRY,
+                          motion_scan_start_decide(-EBUSY, 0, 10));
+    TEST_ASSERT_EQUAL_INT(MOTION_SCAN_START_RETRY,
+                          motion_scan_start_decide(-EBUSY, 9, 10));
+    TEST_ASSERT_EQUAL_INT(MOTION_SCAN_START_STOP,
+                          motion_scan_start_decide(-EBUSY, 10, 10));
+}
+
+static void test_motion_scan_stops_on_success_or_other_error()
+{
+    TEST_ASSERT_EQUAL_INT(MOTION_SCAN_START_STOP,
+                          motion_scan_start_decide(0, 7, 10));
+    TEST_ASSERT_EQUAL_INT(MOTION_SCAN_START_STOP,
+                          motion_scan_start_decide(-EIO, 7, 10));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -311,5 +329,7 @@ int main()
     RUN_TEST(test_int1_retry_stops_and_reports_limit);
     RUN_TEST(test_int1_retry_advances_without_new_edge);
     RUN_TEST(test_periodic_scan_keeps_existing_stop);
+    RUN_TEST(test_motion_scan_retries_busy_until_limit);
+    RUN_TEST(test_motion_scan_stops_on_success_or_other_error);
     return UNITY_END();
 }

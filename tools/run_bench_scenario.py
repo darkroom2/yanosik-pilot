@@ -69,6 +69,22 @@ def check_patterns(
     return ok
 
 
+def check_no_rtt_errors(log_text: str) -> bool:
+    forbidden = [
+        r"<err>",
+        r"<wrn>.*failed",
+        r"retry limit reached",
+        r"Rejected invalid Home Assistant status frame",
+        r"Status input queue full",
+    ]
+    ok = True
+    for pattern in forbidden:
+        if re.search(pattern, log_text, flags=re.MULTILINE):
+            print(f"[BŁĄD] Wykryto niepożądany wpis RTT: /{pattern}/")
+            ok = False
+    return ok
+
+
 def snapshot_delta(before: str, after: str) -> str:
     before_lines = before.splitlines()
     after_lines = after.splitlines()
@@ -119,6 +135,18 @@ def packet_ids_for_event(listener, event_type: str) -> list[int]:
     })
 
 
+def latest_packet_id_for_event(
+    listener,
+    event_type: str,
+) -> int | None:
+    packet_ids = [
+        frame.packet_id
+        for frame in listener.frames()
+        if frame.event_type == event_type and frame.packet_id is not None
+    ]
+    return packet_ids[-1] if packet_ids else None
+
+
 def scenario_button(
     host: str,
     log_dir: Path,
@@ -134,10 +162,10 @@ def scenario_button(
     listener.start()
     try:
         countdown_and_act(f"Test przycisku '{button}'", prep_s=3, action_window_s=6)
-        ble_frames = listener.stop()
     except BaseException:
-        listener.stop()
         raise
+    finally:
+        ble_frames = listener.stop()
     print(f"BLE: odebrano {len(ble_frames)} pasujących ramek reklamowych.")
     after_text = dump_rtt(host, after_path)
     text = snapshot_delta(before_text, after_text)
@@ -168,10 +196,10 @@ def scenario_motion(
             prep_s=3,
             action_window_s=6,
         )
-        ble_frames = listener.stop()
     except BaseException:
-        listener.stop()
         raise
+    finally:
+        ble_frames = listener.stop()
     print(f"BLE: odebrano {len(ble_frames)} pasujących ramek reklamowych.")
     after_text = dump_rtt(host, after_path)
     text = snapshot_delta(before_text, after_text)
@@ -212,7 +240,7 @@ def scenario_motion_cooldown(
         required=[],
     )
     first_ok = first_ok and check_ble_event(listener1, "motion")
-    ids1 = packet_ids_for_event(listener1, "motion")
+    packet_id1 = latest_packet_id_for_event(listener1, "motion")
 
     print(f"\nCooldown ruchu: {cooldown_s:.0f} s")
     for remaining in range(int(cooldown_s), 0, -1):
@@ -239,9 +267,9 @@ def scenario_motion_cooldown(
         required=[],
     )
     second_ok = second_ok and check_ble_event(listener2, "motion")
-    ids2 = packet_ids_for_event(listener2, "motion")
-    if ids1 and ids2:
-        packet_ok = ids1 != ids2
+    packet_id2 = latest_packet_id_for_event(listener2, "motion")
+    if packet_id1 is not None and packet_id2 is not None:
+        packet_ok = packet_id2 == ((packet_id1 + 1) & 0xFF)
         print(
             "[OK] packet_id zwiększony między ruchami"
             if packet_ok
@@ -280,6 +308,148 @@ def scenario_plt1_tx(
         str(duration),
     ]
     subprocess.run(command, check=True)
+
+
+def make_plt1_adv_command(
+    duration: float,
+    prio: int,
+    rgb: int,
+    blinks: int,
+    freq: int,
+    ms: int,
+) -> list[str]:
+    return [
+        "uv",
+        "run",
+        "tools/make_pilot_payload.py",
+        "--prio",
+        str(prio),
+        "--rgb",
+        str(rgb),
+        "--blinks",
+        str(blinks),
+        "--freq",
+        str(freq),
+        "--ms",
+        str(ms),
+        "--adv-win",
+        "--duration",
+        str(duration),
+    ]
+
+
+def run_two_plt1_adv_processes(
+    first: list[str],
+    second: list[str],
+    gap: float,
+    duration: float,
+) -> None:
+    processes = []
+    try:
+        processes.append(subprocess.Popen(first))
+        time.sleep(gap)
+        processes.append(subprocess.Popen(second))
+        for process in processes:
+            process.wait(timeout=duration + 15)
+        time.sleep(2)
+    except BaseException:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        raise
+
+
+def summarize_plt1_delta(
+    delta: str,
+    first_description: str,
+    second_description: str,
+) -> bool:
+    accepted_count = delta.count("Accepted Home Assistant status frame")
+    no_errors = check_no_rtt_errors(delta)
+    print(
+        f"[PODSUMOWANIE] Odebrano/zaakceptowano ramek PLT1: "
+        f"{accepted_count}"
+    )
+    print(
+        f"Kolejność do potwierdzenia wizualnie: "
+        f"{first_description}, następnie {second_description}"
+    )
+    if accepted_count < 2:
+        print(
+            "[BŁĄD] Oczekiwano co najmniej dwóch zaakceptowanych ramek PLT1."
+        )
+    return no_errors and accepted_count >= 2
+
+
+def scenario_plt1_queue(
+    host: str,
+    log_dir: Path,
+    duration: float,
+    gap: float,
+) -> bool:
+    before_path = log_dir / "queue_before.log"
+    after_path = log_dir / "queue_after.log"
+    before_text = dump_rtt(host, before_path)
+
+    print("\n=== Kolejka PLT1: zielony normalny, potem niebieski normalny ===")
+    for remaining in range(2, 0, -1):
+        print(f"Przygotuj ruch za {remaining} s...", end="\r", flush=True)
+        time.sleep(1)
+    print("\n>>> WYKONAJ RUCH TERAZ <<<")
+
+    first = make_plt1_adv_command(
+        duration, prio=1, rgb=2, blinks=3, freq=660, ms=120
+    )
+    second = make_plt1_adv_command(
+        duration, prio=1, rgb=4, blinks=2, freq=1046, ms=120
+    )
+    run_two_plt1_adv_processes(first, second, gap, duration)
+
+    after_text = dump_rtt(host, after_path)
+    delta = snapshot_delta(before_text, after_text)
+    return summarize_plt1_delta(
+        delta,
+        "najpierw zielony, 660 Hz",
+        "potem niebieski, 1046 Hz",
+    )
+
+
+def scenario_plt1_preempt(
+    host: str,
+    log_dir: Path,
+    duration: float,
+    gap: float,
+) -> bool:
+    before_path = log_dir / "preempt_before.log"
+    after_path = log_dir / "preempt_after.log"
+    before_text = dump_rtt(host, before_path)
+
+    print("\n=== Priorytety PLT1: czerwony niski, potem żółty wysoki ===")
+    for remaining in range(2, 0, -1):
+        print(f"Przygotuj ruch za {remaining} s...", end="\r", flush=True)
+        time.sleep(1)
+    print("\n>>> WYKONAJ RUCH TERAZ <<<")
+
+    first = make_plt1_adv_command(
+        duration, prio=0, rgb=1, blinks=8, freq=440, ms=200
+    )
+    second = make_plt1_adv_command(
+        duration, prio=2, rgb=3, blinks=3, freq=1320, ms=100
+    )
+    run_two_plt1_adv_processes(first, second, gap, duration)
+
+    after_text = dump_rtt(host, after_path)
+    delta = snapshot_delta(before_text, after_text)
+    return summarize_plt1_delta(
+        delta,
+        "najpierw czerwony, 440 Hz",
+        "następnie żółty wywłaszcza czerwony, 1320 Hz",
+    )
 
 
 def scenario_plt1_adv(
@@ -358,9 +528,18 @@ def main() -> None:
     parser.add_argument("--log-dir", default="bench_logs")
     parser.add_argument(
         "scenario",
-        choices=["btn-plus", "btn-minus", "motion", "motion-cooldown", "plt1-adv"],
+        choices=[
+            "btn-plus",
+            "btn-minus",
+            "motion",
+            "motion-cooldown",
+            "plt1-adv",
+            "plt1-queue",
+            "plt1-preempt",
+        ],
     )
-    parser.add_argument("--duration", type=float, default=5.0)
+    parser.add_argument("--duration", type=float, default=None)
+    parser.add_argument("--gap", type=float, default=None)
     parser.add_argument("--cooldown", type=float, default=30.0)
     parser.add_argument("--address", help="Filtr adresu MAC pilota")
     parser.add_argument("--ble-name", default=None, help="Filtr nazwy pilota")
@@ -402,10 +581,24 @@ def main() -> None:
         passed = scenario_plt1_adv(
             args.host,
             log_dir,
-            duration=args.duration,
+            duration=5.0 if args.duration is None else args.duration,
             address=args.address,
             ble_name=args.ble_name,
             skip_confirm=args.skip_confirm,
+        )
+    elif args.scenario == "plt1-queue":
+        passed = scenario_plt1_queue(
+            args.host,
+            log_dir,
+            duration=2.0 if args.duration is None else args.duration,
+            gap=0.5 if args.gap is None else args.gap,
+        )
+    elif args.scenario == "plt1-preempt":
+        passed = scenario_plt1_preempt(
+            args.host,
+            log_dir,
+            duration=3.0 if args.duration is None else args.duration,
+            gap=0.7 if args.gap is None else args.gap,
         )
     else:
         passed = False

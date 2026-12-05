@@ -84,11 +84,15 @@ maksymalnie pięć razy. Po wyczerpaniu limitu firmware loguje błąd i czyści
 wewnętrzne flagi aktywności, ale zachowuje informację, że stan kontrolera jest
 niepewny. Następna operacja startu najpierw próbuje uzgodnić radio przez API
 stop albo przyjmuje `-EALREADY`; nie ma nieograniczonej pętli work. Po
-rezygnacji z burstu radio nie pozostaje zaplanowane w krótkim trybie 200 ms:
-następna próba skanowania wraca do zwykłego harmonogramu okresowego
-`STATUS_SCAN_INTERVAL` (5 minut). Po wyczerpaniu prób zamknięcia okna kolejna
-próba nastąpi przy następnym oknie okresowym lub żądaniu skanowania
-wywołanym ruchem.
+próbie startu reklamy następne skanowanie następuje po 200 ms
+(`STATUS_SCAN_RETRY_MS`). Powrót do zwykłego harmonogramu
+`STATUS_SCAN_INTERVAL` (5 minut) dotyczy rezygnacji po wyczerpaniu limitu prób
+zatrzymania radia w `abandon_burst_locked()`. Po wyczerpaniu prób zamknięcia
+okna kolejna próba nastąpi przy następnym oknie okresowym lub żądaniu
+skanowania wywołanym ruchem. Jeśli żądanie skanowania wywołane ruchem trafi
+w aktywny burst BLE, czyli `start_status_scan_locked()` zwróci `-EBUSY`,
+firmware ponawia uruchomienie okna po 200 ms (`STATUS_SCAN_RETRY_MS`),
+maksymalnie przez 10 prób.
 
 Okno rozpoczęte okresowo trwa 200 ms. Jeśli skanowanie jest już aktywne i ma
 zaplanowane zatrzymanie, obsługa okresowa nie przesuwa jego terminu; gdy terminu

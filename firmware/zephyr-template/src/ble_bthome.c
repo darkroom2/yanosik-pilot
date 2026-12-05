@@ -17,9 +17,12 @@ LOG_MODULE_DECLARE(pilot);
 #define BTHOME_BURST_COUNT 4U
 #define BTHOME_BURST_MS    35U
 #define BURST_RADIO_RETRY_MS 15U
+#ifndef STATUS_SCAN_MS
 #define STATUS_SCAN_MS     200U
+#endif
 #define STATUS_SCAN_RETRY_MS 200U
 #define RADIO_STOP_RETRY_LIMIT 5U
+#define MOTION_SCAN_RETRY_LIMIT 10U
 #define STATUS_SCAN_INTERVAL K_MINUTES(5)
 #define STATUS_INPUT_QUEUE_SIZE 8U
 
@@ -27,7 +30,9 @@ static struct k_work_delayable bthome_burst_work;
 static struct k_work_delayable bthome_burst_stop_work;
 static struct k_work_delayable scan_window_work;
 static struct k_work_delayable scan_stop_work;
+static struct k_work_delayable motion_scan_retry_work;
 static struct k_work status_work;
+static uint8_t motion_scan_retry_count;
 
 enum bthome_burst_frame_type {
     BTHOME_BURST_BUTTON,
@@ -497,10 +502,28 @@ static void scan_window_handler(struct k_work *work)
 void ble_bthome_start_status_scan_from_motion(void)
 {
     k_mutex_lock(&radio_mutex, K_FOREVER);
-    if (start_status_scan_locked() == 0) {
+    int ret = start_status_scan_locked();
+    if (ret == 0) {
+        k_work_cancel_delayable(&motion_scan_retry_work);
+        motion_scan_retry_count = 0U;
         schedule_scan_stop_locked(STATUS_SCAN_MS);
+    } else if (motion_scan_start_decide(
+                   ret, motion_scan_retry_count,
+                   MOTION_SCAN_RETRY_LIMIT) ==
+               MOTION_SCAN_START_RETRY) {
+        motion_scan_retry_count++;
+        k_work_reschedule(&motion_scan_retry_work,
+                          K_MSEC(STATUS_SCAN_RETRY_MS));
+    } else {
+        motion_scan_retry_count = 0U;
     }
     k_mutex_unlock(&radio_mutex);
+}
+
+static void motion_scan_retry_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    ble_bthome_start_status_scan_from_motion();
 }
 
 int ble_bthome_init(void)
@@ -509,6 +532,8 @@ int ble_bthome_init(void)
     k_work_init_delayable(&bthome_burst_stop_work, bthome_burst_stop_handler);
     k_work_init_delayable(&scan_window_work, scan_window_handler);
     k_work_init_delayable(&scan_stop_work, scan_stop_handler);
+    k_work_init_delayable(&motion_scan_retry_work, motion_scan_retry_handler);
+    motion_scan_retry_count = 0U;
     k_work_init(&status_work, status_work_handler);
     k_work_reschedule(&scan_window_work, K_SECONDS(2));
     return 0;
