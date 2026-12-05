@@ -9,6 +9,7 @@
 #include "status_led.h"
 #include "ble_bthome.h"
 #include "lis2dh_init.h"
+#include "motion_retry_logic.h"
 
 LOG_MODULE_DECLARE(pilot);
 
@@ -74,27 +75,24 @@ static bool schedule_int1_retry(k_timeout_t delay,
                                 uint32_t captured_generation)
 {
     k_spinlock_key_t key = k_spin_lock(&int1_retry_lock);
-    if (int1_edge_generation != captured_generation) {
-        k_spin_unlock(&int1_retry_lock, key);
+    bool edge_arrived = int1_edge_generation != captured_generation;
+    struct int1_retry_decision decision =
+        int1_retry_decide(int1_retry_count, INT1_RETRY_LIMIT, edge_arrived);
+    if (decision.action == INT1_RETRY_IMMEDIATE) {
         k_work_reschedule(&accel_int1_work, K_NO_WAIT);
+        k_spin_unlock(&int1_retry_lock, key);
         return true;
     }
-    if (int1_retry_count >= INT1_RETRY_LIMIT) {
+    if (decision.limit_reached) {
         k_spin_unlock(&int1_retry_lock, key);
-        LOG_WRN("LIS2DH INT1 retry limit reached; waiting for next edge");
+        LOG_WRN("LIS2DH INT1 retry limit reached: %u/%u; waiting for next edge",
+                (unsigned int)decision.next_retry_count,
+                (unsigned int)INT1_RETRY_LIMIT);
         return false;
     }
-    int1_retry_count++;
-    k_spin_unlock(&int1_retry_lock, key);
-
+    int1_retry_count = decision.next_retry_count;
     k_work_reschedule(&accel_int1_work, delay);
-
-    key = k_spin_lock(&int1_retry_lock);
-    bool edge_arrived = int1_edge_generation != captured_generation;
     k_spin_unlock(&int1_retry_lock, key);
-    if (edge_arrived) {
-        k_work_reschedule(&accel_int1_work, K_NO_WAIT);
-    }
     return true;
 }
 

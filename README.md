@@ -654,7 +654,7 @@ W zrzucie RAM należy szukać magic `SEGGER`/`SEggerRTT` oraz tekstów
 Automatyczny odczyt jednego ze skryptów:
 
 ```powershell
-uv run python tools/read_rtt_logs.py --host http://swd.local --username admin --password admin
+uv run python tools/read_rtt_logs.py --host swd.local --username admin --password admin
 ```
 
 Skrypt zleca zrzut 64 KB RAM, czeka na ukończenie zadania i pobiera dane

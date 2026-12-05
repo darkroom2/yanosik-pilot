@@ -377,7 +377,8 @@ class ZephyrTemplateProject(unittest.TestCase):
 
         self.assertIn("scan_stop_scheduled", ble)
         self.assertIn("scan_was_active", scan_window)
-        self.assertIn("!scan_was_active || !scan_stop_scheduled", scan_window)
+        self.assertIn("scan_window_stop_decide", scan_window)
+        self.assertIn("SCAN_STOP_RESCHEDULE", scan_window)
         self.assertIn("schedule_scan_stop_locked(STATUS_SCAN_MS)", scan_window)
         self.assertIn("schedule_scan_stop_locked(STATUS_SCAN_MS)", motion_scan)
 

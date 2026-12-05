@@ -8,6 +8,11 @@ import read_rtt_logs
 
 
 class ReadRttLogsHelpers(unittest.TestCase):
+    def test_swd_client_accepts_hostname_in_host_argument(self):
+        client = read_rtt_logs.SwdClient("swd.local", "admin", "admin")
+
+        self.assertEqual(client.base_url, "http://swd.local")
+
     def test_extracts_wrapped_ring_buffer(self):
         ram = bytearray(512)
         base = 0x40

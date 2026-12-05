@@ -4,7 +4,9 @@
 #include <unity.h>
 
 #include "lis2dh_init.h"
+#include "motion_retry_logic.h"
 #include "plt1_status.h"
+#include "scan_schedule_logic.h"
 #include "status_led_logic.h"
 
 void setUp(void) {}
@@ -250,6 +252,42 @@ static void test_lis2dh_rejects_missing_io_callbacks()
                                        nullptr, nullptr, fake_read_reg));
 }
 
+static void test_int1_retry_immediate_after_new_edge()
+{
+    TEST_ASSERT_EQUAL_INT(INT1_RETRY_IMMEDIATE,
+                          int1_retry_decide(7, 8, true).action);
+}
+
+static void test_int1_retry_stops_and_reports_limit()
+{
+    struct int1_retry_decision decision =
+        int1_retry_decide(8, 8, false);
+
+    TEST_ASSERT_EQUAL_INT(INT1_RETRY_LIMIT_REACHED, decision.action);
+    TEST_ASSERT_TRUE(decision.limit_reached);
+    TEST_ASSERT_EQUAL_UINT8(8, decision.next_retry_count);
+}
+
+static void test_int1_retry_advances_without_new_edge()
+{
+    struct int1_retry_decision decision =
+        int1_retry_decide(2, 8, false);
+
+    TEST_ASSERT_EQUAL_INT(INT1_RETRY_DELAYED, decision.action);
+    TEST_ASSERT_FALSE(decision.limit_reached);
+    TEST_ASSERT_EQUAL_UINT8(3, decision.next_retry_count);
+}
+
+static void test_periodic_scan_keeps_existing_stop()
+{
+    TEST_ASSERT_EQUAL_INT(SCAN_STOP_KEEP,
+                          scan_window_stop_decide(true, true));
+    TEST_ASSERT_EQUAL_INT(SCAN_STOP_RESCHEDULE,
+                          scan_window_stop_decide(true, false));
+    TEST_ASSERT_EQUAL_INT(SCAN_STOP_RESCHEDULE,
+                          scan_window_stop_decide(false, true));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -269,5 +307,9 @@ int main()
     RUN_TEST(test_lis2dh_stops_after_first_register_write_failure);
     RUN_TEST(test_lis2dh_stops_after_high_pass_filter_read_failure);
     RUN_TEST(test_lis2dh_rejects_missing_io_callbacks);
+    RUN_TEST(test_int1_retry_immediate_after_new_edge);
+    RUN_TEST(test_int1_retry_stops_and_reports_limit);
+    RUN_TEST(test_int1_retry_advances_without_new_edge);
+    RUN_TEST(test_periodic_scan_keeps_existing_stop);
     return UNITY_END();
 }

@@ -72,7 +72,10 @@ def read_rtt_up_buffer(ram):
 
 class SwdClient:
     def __init__(self, host, username, password):
-        self.base_url = host.rstrip("/")
+        host = host.rstrip("/")
+        if not host.startswith(("http://", "https://")):
+            host = "http://" + host
+        self.base_url = host
         self.auth = "Basic " + base64.b64encode(
             f"{username}:{password}".encode()
         ).decode()
@@ -106,7 +109,7 @@ def parse_args():
     parser = argparse.ArgumentParser(
         description="Dump nRF52 RAM and print the SEGGER RTT up-channel log"
     )
-    parser.add_argument("--host", default="http://swd.local")
+    parser.add_argument("--host", default="swd.local")
     parser.add_argument("--username", default="admin")
     parser.add_argument("--password", default="admin")
     parser.add_argument("--ram-address", default="20000000")

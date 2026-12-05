@@ -84,9 +84,11 @@ maksymalnie pięć razy. Po wyczerpaniu limitu firmware loguje błąd i czyści
 wewnętrzne flagi aktywności, ale zachowuje informację, że stan kontrolera jest
 niepewny. Następna operacja startu najpierw próbuje uzgodnić radio przez API
 stop albo przyjmuje `-EALREADY`; nie ma nieograniczonej pętli work. Po
-rezygnacji z burstu skanowanie jest ponawiane po 200 ms; po wyczerpaniu prób
-zamknięcia okna kolejna próba nastąpi przy następnym oknie okresowym lub
-żądaniu skanowania wywołanym ruchem.
+rezygnacji z burstu radio nie pozostaje zaplanowane w krótkim trybie 200 ms:
+następna próba skanowania wraca do zwykłego harmonogramu okresowego
+`STATUS_SCAN_INTERVAL` (5 minut). Po wyczerpaniu prób zamknięcia okna kolejna
+próba nastąpi przy następnym oknie okresowym lub żądaniu skanowania
+wywołanym ruchem.
 
 Okno rozpoczęte okresowo trwa 200 ms. Jeśli skanowanie jest już aktywne i ma
 zaplanowane zatrzymanie, obsługa okresowa nie przesuwa jego terminu; gdy terminu
@@ -116,10 +118,12 @@ wyczyszczenia zatrzasku. Błąd zatrzymuje uzbrajanie INT1, zamiast pozostawiać
 czujnik w nieokreślonym stanie.
 
 Po obsłużeniu zdarzenia firmware ponownie sprawdza P0.03. Utrzymujący się stan
-wysoki lub błąd odczytu INT1 jest ponawiany najwyżej osiem razy: co 10 ms dla aktywnej linii i co 100 ms dla błędu odczytu GPIO/I2C. Po ośmiu
-ponowieniach firmware loguje ostrzeżenie i przestaje reschedulować work do
-kolejnego zbocza INT1; licznik jest też zerowany po odczytaniu nieaktywnej
-linii.
+wysoki lub błąd odczytu INT1 jest ponawiany najwyżej osiem razy: co 10 ms dla
+aktywnej linii i co 100 ms dla błędu odczytu GPIO/I2C. Nowe zbocze INT1
+natychmiast anuluje opóźnioną próbę i restartuje liczbę ponowień. Po osiągnięciu
+limitu firmware loguje `LIS2DH INT1 retry limit reached: 8/8` i nie wywołuje
+dodatkowego `k_work_reschedule()` do następnego zbocza INT1; licznik jest też
+zerowany po odczytaniu nieaktywnej linii.
 
 Przed uznaniem zachowania za zweryfikowane na sprzęcie sprawdź:
 

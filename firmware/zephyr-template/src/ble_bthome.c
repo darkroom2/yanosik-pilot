@@ -9,6 +9,7 @@
 
 #include "ble_bthome.h"
 #include "plt1_status.h"
+#include "scan_schedule_logic.h"
 #include "status_led.h"
 
 LOG_MODULE_DECLARE(pilot);
@@ -99,7 +100,7 @@ static void abandon_burst_locked(void)
     burst_stop_failures = 0U;
     scan_stop_scheduled = false;
     k_work_cancel_delayable(&scan_stop_work);
-    k_work_reschedule(&scan_window_work, K_MSEC(STATUS_SCAN_RETRY_MS));
+    k_work_reschedule(&scan_window_work, STATUS_SCAN_INTERVAL);
 }
 
 static int stop_status_scan_locked(void)
@@ -477,7 +478,9 @@ static void scan_window_handler(struct k_work *work)
     bool scan_was_active = scan_active;
     int ret = start_status_scan_locked();
     if (ret == 0) {
-        if (!scan_was_active || !scan_stop_scheduled) {
+        if (scan_window_stop_decide(scan_was_active,
+                                    scan_stop_scheduled) ==
+            SCAN_STOP_RESCHEDULE) {
             schedule_scan_stop_locked(STATUS_SCAN_MS);
         }
         k_work_reschedule(&scan_window_work, STATUS_SCAN_INTERVAL);
