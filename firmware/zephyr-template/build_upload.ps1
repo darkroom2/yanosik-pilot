@@ -1,14 +1,70 @@
 [CmdletBinding()]
 param(
     [string]$HostAddress = "192.168.1.122",
+    [Alias("Environment", "Env", "BuildEnvironment")]
+    [string]$EnvironmentName = "",
     [switch]$SkipErase
 )
 
 $ErrorActionPreference = "Stop"
 $ProjectDir = $PSScriptRoot
 $RepositoryRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$BinPath = Join-Path $ProjectDir ".pio\build\nrf52_dk\zephyr\zephyr.bin"
+$PlatformIoConfig = Join-Path $ProjectDir "platformio.ini"
 $BaseUrl = "http://$($HostAddress.Trim('/'))"
+
+function Get-FirmwareEnvironments {
+    if (-not (Test-Path $PlatformIoConfig)) {
+        throw "PlatformIO config not found: $PlatformIoConfig"
+    }
+
+    $Environments = @()
+    foreach ($Line in Get-Content $PlatformIoConfig) {
+        if ($Line -match '^\[env:([^\]]+)\]$') {
+            $Name = $Matches[1]
+            if ($Name -notlike "host-test-*") {
+                $Environments += $Name
+            }
+        }
+    }
+    if ($Environments.Count -eq 0) {
+        throw "No firmware environments found in $PlatformIoConfig"
+    }
+    return $Environments
+}
+
+$AvailableEnvironments = @(Get-FirmwareEnvironments)
+
+if ($EnvironmentName -eq "" -and $AvailableEnvironments -contains $HostAddress) {
+    $EnvironmentName = $HostAddress
+    $HostAddress = "192.168.1.122"
+    $BaseUrl = "http://$($HostAddress.Trim('/'))"
+}
+
+if ($EnvironmentName -eq "") {
+    Write-Host ""
+    Write-Host "Dostepne buildy:"
+    for ($Index = 0; $Index -lt $AvailableEnvironments.Count; $Index++) {
+        Write-Host ("  {0}) {1}" -f ($Index + 1), $AvailableEnvironments[$Index])
+    }
+
+    $Selection = Read-Host "Wybierz build (numer lub nazwa)"
+    $Selection = $Selection.Trim()
+    if ($Selection -match '^\d+$') {
+        $SelectionIndex = [int]$Selection - 1
+        if ($SelectionIndex -lt 0 -or $SelectionIndex -ge $AvailableEnvironments.Count) {
+            throw "Nieprawidlowy numer builda: $($Selection)"
+        }
+        $EnvironmentName = $AvailableEnvironments[$SelectionIndex]
+    } else {
+        $EnvironmentName = $Selection
+    }
+}
+
+if ($AvailableEnvironments -notcontains $EnvironmentName) {
+    throw "Nieznane środowisko '$EnvironmentName'. Dostępne: $($AvailableEnvironments -join ', ')"
+}
+
+$BinPath = Join-Path $ProjectDir ".pio\build\$EnvironmentName\zephyr\zephyr.bin"
 
 function Invoke-SwdRequest {
     param(
@@ -63,10 +119,11 @@ if (-not $SkipErase) {
 }
 
 Write-Step "3/6 Build zephyr-template"
-Write-Host "> uv run pio run --project-dir `"$ProjectDir`" -e nrf52_dk"
+Write-Host "Environment: $EnvironmentName"
+Write-Host "> uv run pio run --project-dir `"$ProjectDir`" -e $EnvironmentName"
 Push-Location $RepositoryRoot
 try {
-    & uv run pio run --project-dir $ProjectDir -e nrf52_dk
+    & uv run pio run --project-dir $ProjectDir -e $EnvironmentName
     if ($LASTEXITCODE -ne 0) {
         throw "PlatformIO build failed (exit code $LASTEXITCODE)"
     }

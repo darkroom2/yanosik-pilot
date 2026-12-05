@@ -493,6 +493,9 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("=== $Title ===", script)
         self.assertIn("ESP32:", script)
         self.assertIn("zephyr.bin", script)
+        self.assertIn("Get-FirmwareEnvironments", script)
+        self.assertIn("EnvironmentName", script)
+        self.assertIn("Dostepne buildy:", script)
         self.assertIn(".\\firmware\\zephyr-template\\build_upload.ps1", readme)
 
     def test_readme_documents_template_copy_and_flash_workflow(self):

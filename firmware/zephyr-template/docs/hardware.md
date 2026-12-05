@@ -4,6 +4,10 @@ Projekt jest przeznaczony dla płytki pilota z nRF52832, a nie dla ogólnej
 płytki nRF52 DK. `nrf52_dk` w PlatformIO jest profilem kompilacji; mapowanie
 sprzętu pilota znajduje się w [overlayu](../zephyr/app.overlay).
 
+Profil `nrf52_dk_bench` dziedziczy kompilację `nrf52_dk`, ale przy stanowiskowych
+testach skraca cooldown ruchu do 5 s i wydłuża okno skanowania PLT1 do 2 s
+przez `STATUS_SCAN_MS=2000U` oraz `MOTION_SCAN_COOLDOWN_MS=5000LL`.
+
 ## Wersje sprzętu, SDK i kompatybilność
 
 - **SoC:** Nordic nRF52832.

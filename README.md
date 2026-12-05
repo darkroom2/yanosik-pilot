@@ -566,6 +566,15 @@ Domyślny adres ESP32 to `192.168.1.122`. Inny host można podać parametrem:
 .\firmware\zephyr-template\build_upload.ps1 -HostAddress 192.168.1.50
 ```
 
+Skrypt wyświetla dostępne środowiska firmware i pozwala wybrać numer lub nazwę.
+Nazwę można też podać od razu jako pierwszy argument albo parametrem
+`-EnvironmentName`:
+
+```powershell
+.\firmware\zephyr-template\build_upload.ps1 nrf52_dk_bench
+.\firmware\zephyr-template\build_upload.ps1 -EnvironmentName nrf52_dk_bench -HostAddress 192.168.1.50
+```
+
 Skrypt inicjalizuje SWD, kasuje flash, buduje firmware, wysyła
 `zephyr.bin` przez `flash_file_direct`, resetuje nRF52832 i odczytuje
 logi SEGGER RTT przez `tools/read_rtt_logs.py`. Wyjście skryptu jest
