@@ -1,5 +1,6 @@
 import argparse
 import sys
+import threading
 import time
 
 
@@ -63,10 +64,18 @@ def advertise_windows_winrt(payload: bytes, duration_s: float) -> None:
     adv.manufacturer_data.append(mfg_data)
 
     publisher = BluetoothLEAdvertisementPublisher(adv)
+    publisher_error = [None]
+    stopped_event = threading.Event()
 
     def on_status_changed(sender, args) -> None:
         if args.status == BluetoothLEAdvertisementPublisherStatus.STOPPED and args.error != 0:
-            print(f"Publisher zatrzymany z błędem WinRT: {args.error}")
+            publisher_error[0] = args.error
+            print(
+                f"Publisher zatrzymany z błędem WinRT: {args.error}",
+                file=sys.stderr,
+            )
+        if args.status == BluetoothLEAdvertisementPublisherStatus.STOPPED:
+            stopped_event.set()
 
     publisher.add_status_changed(on_status_changed)
 
@@ -77,6 +86,11 @@ def advertise_windows_winrt(payload: bytes, duration_s: float) -> None:
     finally:
         publisher.stop()
         print("Zatrzymano rozgłos BLE.")
+    stopped_event.wait(timeout=5.0)
+    if publisher_error[0] is not None:
+        raise RuntimeError(
+            f"Publisher zatrzymany z błędem WinRT: {publisher_error[0]}"
+        )
 
 
 def main() -> None:
@@ -106,7 +120,8 @@ def main() -> None:
         try:
             advertise_windows_winrt(payload, args.duration)
         except Exception as exc:
-            print(f"Błąd rozgłosu WinRT: {exc}")
+            print(f"Błąd rozgłosu WinRT: {exc}", file=sys.stderr)
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

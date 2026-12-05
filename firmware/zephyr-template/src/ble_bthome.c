@@ -395,6 +395,7 @@ static bool status_ad_callback(struct bt_data *data, void *user_data)
         return true;
     }
 
+    LOG_INF("Accepted Home Assistant status frame");
     k_spinlock_key_t key = k_spin_lock(&status_lock);
     if (!status_input_enqueue(&cmd)) {
         LOG_WRN("Status input queue full; frame dropped");

@@ -55,6 +55,10 @@
 
 ## Firmware i narzędzia
 
+- [ ] Wykonać ręcznie i potwierdzić na płytce scenariusze
+  `tools/run_bench_scenario.py`: oba przyciski, ruch INT1, drugi ruch w cooldownie
+  oraz odbiór i działanie ramki `PLT1`; potwierdzić przez log RTT i ramki
+  `bleak` w każdym scenariuszu.
 - [ ] Uzupełnić dokumentację API ESP32_nRF52_SWD o wszystkie dostępne operacje.
 - [ ] Dodawać przykłady poleceń zachowujące zgodność składni między Linuxem i
   PowerShell.

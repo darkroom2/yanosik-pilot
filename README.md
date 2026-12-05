@@ -585,6 +585,39 @@ curl -F "flash_up_file_offset=0" -F "flash_file_direct=@firmware/zephyr-template
 curl -X POST "http://swd.local/set_swd?cmd=set_reset"
 ```
 
+Do ręcznego stanowiskowego testu można używać `tools/run_bench_scenario.py`.
+Skrypt wykonuje zrzuty RTT jako snapshoty przed i po każdej akcji, zapisuje je
+do osobnych plików i sprawdza oczekiwane oraz zabronione komunikaty. RTT jest
+cyklicznym buforem 4096 bajtów, dlatego okna akcji powinny być krótkie i
+pozostawiać minimalną ilość zbędnych logów w tle.
+
+```powershell
+uv run tools/run_bench_scenario.py --host 192.168.34.14 btn-plus
+uv run tools/run_bench_scenario.py --host 192.168.34.14 btn-minus
+uv run tools/run_bench_scenario.py --host 192.168.34.14 motion
+uv run tools/run_bench_scenario.py --host 192.168.34.14 motion-cooldown --cooldown 30
+uv run tools/run_bench_scenario.py --host 192.168.34.14 plt1-adv --duration 5
+```
+
+Skróty BLE można ograniczyć adresem lub nazwą:
+
+```powershell
+uv run tools/run_bench_scenario.py --address "AA:BB:CC:DD:EE:FF" btn-plus
+uv run tools/run_bench_scenario.py --ble-name nRF52_Pilot motion-cooldown --cooldown 30
+uv run tools/listen_pilot_ble.py --name nRF52_Pilot
+uv run tools/listen_pilot_ble.py --address "AA:BB:CC:DD:EE:FF" --duration 30
+```
+
+Scenariusze łączą zrzut RTT z nasłuchem `bleak` w oknie akcji. Przycisk i ruch
+muszą być potwierdzone zarówno logiem RTT, jak i ramką eteru. Cooldown porównuje
+różne `packet_id` ruchu #1 i #2. Scenariusz `PLT1` uruchamia rozgłos WinRT
+równocześnie z oknem testowym i sprawdza ramkę BLE oraz brak błędów RTT;
+dodatkowe potwierdzenie LED/buzzera można pominąć opcją `--skip-confirm`.
+
+Domyślny katalog logów to `bench_logs/`. Przyciski i ruch zapisują osobne
+snapshoty `_before.log` i `_after.log`; cooldown zapisuje `motion1_*` oraz
+`motion2_*`, a `PLT1` zapisuje `plt1_before.log` i `plt1_after.log`.
+
 #### `firmware/accelerometer-wake-test`
 
 Projekt `firmware/accelerometer-wake-test` używa LIS2DH/LIS2DH12 w trybie

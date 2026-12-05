@@ -3,6 +3,7 @@ name = "yanosik-pilot"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "bleak>=3.1.0",
     "platformio>=6.2.0",
     "winrt-windows-devices-bluetooth-advertisement>=4!10.0.28000.2957",
     "winrt-windows-storage-streams>=4!10.0.28000.2957",

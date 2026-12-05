@@ -99,6 +99,32 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("trigger_status(&error_status)", failure_block)
         self.assertNotIn("rgb_mask = BIT(1)", failure_block)
 
+    def test_valid_plt1_status_is_logged_and_queued(self):
+        ble_bthome = (self.project / "src" / "ble_bthome.c").read_text()
+        callback = ble_bthome.split(
+            "static bool status_ad_callback",
+            1,
+        )[1].split(
+            "static void device_found",
+            1,
+        )[0]
+
+        self.assertIn("PLT1_STATUS_INVALID", callback)
+        self.assertIn(
+            'LOG_WRN("Rejected invalid Home Assistant status frame")',
+            callback,
+        )
+        self.assertIn("status_input_enqueue(&cmd)", callback)
+        self.assertIn(
+            'LOG_INF("Accepted Home Assistant status frame")',
+            callback,
+        )
+        self.assertIn(
+            'LOG_WRN("Status input queue full; frame dropped")',
+            callback,
+        )
+        self.assertIn("k_work_submit(&status_work)", callback)
+
     def test_configuration_enables_rtt_and_disables_uart_console(self):
         prj_conf = (self.project / "zephyr" / "prj.conf").read_text()
 
