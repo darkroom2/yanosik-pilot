@@ -13,6 +13,9 @@
 LOG_MODULE_DECLARE(pilot);
 
 #define MOTION_SCAN_COOLDOWN_MS 60000LL
+#define INT1_RETRY_LIMIT 8U
+#define INT1_RETRY_MS 10U
+#define INT1_IO_RETRY_MS 100U
 
 static const struct gpio_dt_spec accel_int1 =
     GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), accel_int1_gpios);
@@ -22,6 +25,9 @@ static struct i2c_dt_spec accel_i2c =
 static struct gpio_callback accel_int1_cb;
 static struct k_work_delayable accel_int1_work;
 static struct k_work motion_scan_work;
+static struct k_spinlock int1_retry_lock;
+static uint8_t int1_retry_count;
+static uint32_t int1_edge_generation;
 static int64_t last_motion_scan_ms = -MOTION_SCAN_COOLDOWN_MS;
 
 static int lis2dh_write_reg(void *context, uint8_t reg, uint8_t value)
@@ -57,31 +63,75 @@ static void motion_scan_handler(struct k_work *work)
     ble_bthome_start_status_scan_from_motion();
 }
 
-static void retry_int1_if_asserted(void)
+static void reset_int1_retry_count(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&int1_retry_lock);
+    int1_retry_count = 0U;
+    k_spin_unlock(&int1_retry_lock, key);
+}
+
+static bool schedule_int1_retry(k_timeout_t delay,
+                                uint32_t captured_generation)
+{
+    k_spinlock_key_t key = k_spin_lock(&int1_retry_lock);
+    if (int1_edge_generation != captured_generation) {
+        k_spin_unlock(&int1_retry_lock, key);
+        k_work_reschedule(&accel_int1_work, K_NO_WAIT);
+        return true;
+    }
+    if (int1_retry_count >= INT1_RETRY_LIMIT) {
+        k_spin_unlock(&int1_retry_lock, key);
+        LOG_WRN("LIS2DH INT1 retry limit reached; waiting for next edge");
+        return false;
+    }
+    int1_retry_count++;
+    k_spin_unlock(&int1_retry_lock, key);
+
+    k_work_reschedule(&accel_int1_work, delay);
+
+    key = k_spin_lock(&int1_retry_lock);
+    bool edge_arrived = int1_edge_generation != captured_generation;
+    k_spin_unlock(&int1_retry_lock, key);
+    if (edge_arrived) {
+        k_work_reschedule(&accel_int1_work, K_NO_WAIT);
+    }
+    return true;
+}
+
+static void retry_int1_if_asserted(uint32_t captured_generation)
 {
     int pin_state = gpio_pin_get_dt(&accel_int1);
     if (pin_state < 0) {
         LOG_ERR("LIS2DH INT1 GPIO read failed: %d", pin_state);
-        k_work_reschedule(&accel_int1_work, K_MSEC(100));
+        (void)schedule_int1_retry(K_MSEC(INT1_IO_RETRY_MS),
+                                  captured_generation);
     } else if (pin_state > 0) {
-        k_work_reschedule(&accel_int1_work, K_MSEC(10));
+        (void)schedule_int1_retry(K_MSEC(INT1_RETRY_MS),
+                                  captured_generation);
+    } else {
+        reset_int1_retry_count();
     }
 }
 
 static void accel_int1_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
+    k_spinlock_key_t key = k_spin_lock(&int1_retry_lock);
+    uint32_t handler_generation = int1_edge_generation;
+    k_spin_unlock(&int1_retry_lock, key);
+
     uint8_t src = 0U;
     int64_t now_ms = k_uptime_get();
 
     int ret = i2c_reg_read_byte_dt(&accel_i2c, 0x31, &src);
     if (ret != 0) {
-        LOG_ERR("LIS2DH INT1 source read failed: %d; retrying", ret);
-        k_work_reschedule(&accel_int1_work, K_MSEC(100));
+        LOG_ERR("LIS2DH INT1 source read failed: %d", ret);
+        (void)schedule_int1_retry(K_MSEC(INT1_IO_RETRY_MS),
+                                  handler_generation);
         return;
     }
     if ((src & BIT(6)) == 0U) {
-        retry_int1_if_asserted();
+        retry_int1_if_asserted(handler_generation);
         return;
     }
     LOG_DBG("LIS2DH INT1 source=0x%02x", src);
@@ -101,13 +151,17 @@ static void accel_int1_handler(struct k_work *work)
         k_work_submit(&motion_scan_work);
     }
 
-    retry_int1_if_asserted();
+    retry_int1_if_asserted(handler_generation);
 }
 
 static void accel_int1_isr(const struct device *dev,
                            struct gpio_callback *cb, uint32_t pins)
 {
     ARG_UNUSED(dev); ARG_UNUSED(cb); ARG_UNUSED(pins);
+    k_spinlock_key_t key = k_spin_lock(&int1_retry_lock);
+    int1_retry_count = 0U;
+    int1_edge_generation++;
+    k_spin_unlock(&int1_retry_lock, key);
     k_work_reschedule(&accel_int1_work, K_NO_WAIT);
 }
 

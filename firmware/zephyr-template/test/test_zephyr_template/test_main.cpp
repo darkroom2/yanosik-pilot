@@ -41,6 +41,31 @@ static void test_accepts_status_frame_with_trailing_extension_data()
     TEST_ASSERT_EQUAL_UINT16(1, cmd.beep_ms);
 }
 
+static void test_accepts_status_frame_with_twenty_byte_payload()
+{
+    const uint8_t frame[] = {
+        0xFF, 0xFF, 'P', 'L', 'T', '1',
+        0, 1, 1, 1, 0, 1, 0,
+        0xA5, 0x5A, 0x11, 0x22, 0x33, 0x44, 0x55,
+    };
+    struct status_cmd cmd = {};
+
+    TEST_ASSERT_EQUAL_UINT(20, sizeof(frame));
+    TEST_ASSERT_EQUAL_INT(PLT1_STATUS_VALID,
+                          plt1_status_decode(frame, sizeof(frame), &cmd));
+    TEST_ASSERT_EQUAL_UINT8(1, cmd.rgb_mask);
+    TEST_ASSERT_EQUAL_UINT8(1, cmd.blinks);
+}
+
+static void test_rejects_status_frame_with_header_only_length()
+{
+    const uint8_t frame[] = {0xFF, 0xFF, 'P', 'L', 'T', '1'};
+    struct status_cmd cmd = {};
+
+    TEST_ASSERT_EQUAL_INT(PLT1_STATUS_INVALID,
+                          plt1_status_decode(frame, sizeof(frame), &cmd));
+}
+
 static void test_rejects_matching_but_truncated_status_frame()
 {
     const uint8_t frame[] = {
@@ -193,6 +218,30 @@ static void test_lis2dh_stops_after_register_write_failure()
     TEST_ASSERT_EQUAL_INT(3, bus.calls);
 }
 
+static void test_lis2dh_stops_after_first_register_write_failure()
+{
+    struct fake_lis2dh_bus bus = {};
+    bus.fail_call = 1;
+
+    TEST_ASSERT_EQUAL_INT(-EIO, lis2dh_configure_wake_on_motion(
+                                    &bus, fake_write_reg, fake_read_reg));
+    TEST_ASSERT_EQUAL_INT(1, bus.calls);
+    TEST_ASSERT_TRUE(bus.operations[0].write);
+    TEST_ASSERT_EQUAL_UINT8(0x20, bus.operations[0].reg);
+}
+
+static void test_lis2dh_stops_after_high_pass_filter_read_failure()
+{
+    struct fake_lis2dh_bus bus = {};
+    bus.fail_call = 9;
+
+    TEST_ASSERT_EQUAL_INT(-EIO, lis2dh_configure_wake_on_motion(
+                                    &bus, fake_write_reg, fake_read_reg));
+    TEST_ASSERT_EQUAL_INT(9, bus.calls);
+    TEST_ASSERT_FALSE(bus.operations[8].write);
+    TEST_ASSERT_EQUAL_UINT8(0x26, bus.operations[8].reg);
+}
+
 static void test_lis2dh_rejects_missing_io_callbacks()
 {
     TEST_ASSERT_EQUAL_INT(-EINVAL, lis2dh_configure_wake_on_motion(
@@ -206,6 +255,8 @@ int main()
     UNITY_BEGIN();
     RUN_TEST(test_decodes_status_frame_and_little_endian_values);
     RUN_TEST(test_accepts_status_frame_with_trailing_extension_data);
+    RUN_TEST(test_accepts_status_frame_with_twenty_byte_payload);
+    RUN_TEST(test_rejects_status_frame_with_header_only_length);
     RUN_TEST(test_rejects_matching_but_truncated_status_frame);
     RUN_TEST(test_ignores_other_manufacturer_frames);
     RUN_TEST(test_rejects_silent_ble_status_frames);
@@ -215,6 +266,8 @@ int main()
     RUN_TEST(test_lis2dh_clears_latches_after_register_configuration);
     RUN_TEST(test_lis2dh_stops_configuration_when_latch_clear_fails);
     RUN_TEST(test_lis2dh_stops_after_register_write_failure);
+    RUN_TEST(test_lis2dh_stops_after_first_register_write_failure);
+    RUN_TEST(test_lis2dh_stops_after_high_pass_filter_read_failure);
     RUN_TEST(test_lis2dh_rejects_missing_io_callbacks);
     return UNITY_END();
 }

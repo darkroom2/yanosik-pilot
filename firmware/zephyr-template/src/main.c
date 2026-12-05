@@ -77,8 +77,8 @@ int main(void)
         LOG_ERR("BLE/BTHome initialization failed");
         return 0;
     }
-    if (!accel_cs_ready) {
-        LOG_ERR("Skipping LIS2DH initialization because CS setup failed");
+    if (!accel_cs_ready || !gpio_is_ready_dt(&accel_cs)) {
+        LOG_ERR("Skipping LIS2DH initialization because CS GPIO is not ready");
     } else if (motion_init() != 0) {
         LOG_WRN("Motion initialization incomplete");
     }

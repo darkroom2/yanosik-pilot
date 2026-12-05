@@ -15,8 +15,10 @@ LOG_MODULE_DECLARE(pilot);
 
 #define BTHOME_BURST_COUNT 4U
 #define BTHOME_BURST_MS    35U
+#define BURST_RADIO_RETRY_MS 15U
 #define STATUS_SCAN_MS     200U
 #define STATUS_SCAN_RETRY_MS 200U
+#define RADIO_STOP_RETRY_LIMIT 5U
 #define STATUS_SCAN_INTERVAL K_MINUTES(5)
 #define STATUS_INPUT_QUEUE_SIZE 8U
 
@@ -58,35 +60,78 @@ K_MUTEX_DEFINE(radio_mutex);
 static bool scan_active;
 static bool adv_active;
 static bool burst_active;
+static bool scan_state_uncertain;
+static bool adv_state_uncertain;
+static bool scan_stop_scheduled;
+static uint8_t burst_stop_failures;
+static uint8_t scan_stop_failures;
 static uint32_t bthome_burst_generation;
 static uint32_t bthome_burst_stop_generation;
 
+static bool radio_stop_retry_exhausted(uint8_t *failures,
+                                       const char *operation)
+{
+    (*failures)++;
+    if (*failures < RADIO_STOP_RETRY_LIMIT) {
+        return false;
+    }
+
+    LOG_ERR("%s stop failed after %u attempts; clearing radio state",
+            operation, (unsigned int)*failures);
+    *failures = 0U;
+    return true;
+}
+
+static void schedule_scan_stop_locked(uint32_t delay_ms)
+{
+    k_work_reschedule(&scan_stop_work, K_MSEC(delay_ms));
+    scan_stop_scheduled = true;
+}
+
+static void abandon_burst_locked(void)
+{
+    scan_state_uncertain = scan_state_uncertain || scan_active;
+    adv_state_uncertain = adv_state_uncertain || adv_active;
+    scan_active = false;
+    adv_active = false;
+    burst_active = false;
+    bthome_burst_request.packets_sent = 0U;
+    burst_stop_failures = 0U;
+    scan_stop_scheduled = false;
+    k_work_cancel_delayable(&scan_stop_work);
+    k_work_reschedule(&scan_window_work, K_MSEC(STATUS_SCAN_RETRY_MS));
+}
+
 static int stop_status_scan_locked(void)
 {
-    if (!scan_active) {
+    if (!scan_active && !scan_state_uncertain) {
         return 0;
     }
 
     int ret = bt_le_scan_stop();
     if (ret == 0 || ret == -EALREADY) {
         scan_active = false;
+        scan_state_uncertain = false;
         return 0;
     }
+    scan_state_uncertain = true;
     LOG_WRN("Passive status scan stop failed: %d", ret);
     return ret;
 }
 
 static int stop_advertising_locked(void)
 {
-    if (!adv_active) {
+    if (!adv_active && !adv_state_uncertain) {
         return 0;
     }
 
     int ret = bt_le_adv_stop();
     if (ret == 0 || ret == -EALREADY) {
         adv_active = false;
+        adv_state_uncertain = false;
         return 0;
     }
+    adv_state_uncertain = true;
     LOG_WRN("BTHome advertisement stop failed: %d", ret);
     return ret;
 }
@@ -202,16 +247,23 @@ static void bthome_burst_handler(struct k_work *work)
     struct bthome_burst_request request = bthome_burst_request;
 
     k_work_cancel_delayable(&scan_stop_work);
+    scan_stop_scheduled = false;
     int ret = stop_status_scan_locked();
     if (ret == 0) {
         ret = stop_advertising_locked();
     }
     if (ret != 0) {
-        k_work_reschedule(&bthome_burst_work,
-                          K_MSEC(STATUS_SCAN_RETRY_MS));
+        if (radio_stop_retry_exhausted(&burst_stop_failures,
+                                       "BTHome burst radio")) {
+            abandon_burst_locked();
+        } else {
+            k_work_reschedule(&bthome_burst_work,
+                              K_MSEC(BURST_RADIO_RETRY_MS));
+        }
         k_mutex_unlock(&radio_mutex);
         return;
     }
+    burst_stop_failures = 0U;
 
     uint8_t flags[1];
     uint8_t svc_data[9];
@@ -227,9 +279,11 @@ static void bthome_burst_handler(struct k_work *work)
         LOG_WRN("BTHome burst advertisement failed: %d", ret);
         if (ret == -EALREADY) {
             adv_active = true;
+            adv_state_uncertain = false;
             (void)stop_advertising_locked();
         } else {
             adv_active = false;
+            adv_state_uncertain = false;
         }
         bthome_burst_request.packets_sent = 0U;
         burst_active = false;
@@ -240,6 +294,7 @@ static void bthome_burst_handler(struct k_work *work)
     }
 
     adv_active = true;
+    adv_state_uncertain = false;
     bthome_burst_request.packets_sent++;
     uint8_t packets = bthome_burst_request.packets_sent;
     uint32_t interval_ms = bthome_burst_request.interval_ms;
@@ -258,17 +313,24 @@ static void bthome_burst_stop_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
     k_mutex_lock(&radio_mutex, K_FOREVER);
-    if (bthome_burst_stop_generation != bthome_burst_generation) {
+    if (!burst_active ||
+        bthome_burst_stop_generation != bthome_burst_generation) {
         k_mutex_unlock(&radio_mutex);
         return;
     }
 
     if (stop_advertising_locked() != 0) {
-        k_work_reschedule(&bthome_burst_stop_work,
-                          K_MSEC(STATUS_SCAN_RETRY_MS));
+        if (radio_stop_retry_exhausted(&burst_stop_failures,
+                                       "BTHome burst advertisement")) {
+            abandon_burst_locked();
+        } else {
+            k_work_reschedule(&bthome_burst_stop_work,
+                              K_MSEC(BURST_RADIO_RETRY_MS));
+        }
         k_mutex_unlock(&radio_mutex);
         return;
     }
+    burst_stop_failures = 0U;
     burst_active = false;
     bthome_burst_request.packets_sent = 0U;
     k_mutex_unlock(&radio_mutex);
@@ -280,6 +342,8 @@ static void start_burst(struct bthome_burst_request *request)
     k_work_cancel_delayable(&bthome_burst_work);
     k_work_cancel_delayable(&bthome_burst_stop_work);
     k_work_cancel_delayable(&scan_stop_work);
+    scan_stop_scheduled = false;
+    burst_stop_failures = 0U;
     burst_active = true;
     bthome_packet_id++;
     request->packet_id = bthome_packet_id;
@@ -369,11 +433,15 @@ static int start_status_scan_locked(void)
     ret = bt_le_scan_start(&scan_param, device_found);
     if (ret == 0) {
         scan_active = true;
+        scan_state_uncertain = false;
+        scan_stop_failures = 0U;
         return 0;
     }
     if (ret == -EALREADY) {
         LOG_WRN("Passive status scan was already active; adopting it");
         scan_active = true;
+        scan_state_uncertain = false;
+        scan_stop_failures = 0U;
         return 0;
     }
 
@@ -386,10 +454,18 @@ static void scan_stop_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
     k_mutex_lock(&radio_mutex, K_FOREVER);
+    scan_stop_scheduled = false;
     int ret = stop_status_scan_locked();
     if (ret != 0) {
-        k_work_reschedule(&scan_stop_work,
-                          K_MSEC(STATUS_SCAN_RETRY_MS));
+        if (radio_stop_retry_exhausted(&scan_stop_failures,
+                                       "Passive status scan")) {
+            scan_active = false;
+            scan_state_uncertain = true;
+        } else {
+            schedule_scan_stop_locked(STATUS_SCAN_RETRY_MS);
+        }
+    } else {
+        scan_stop_failures = 0U;
     }
     k_mutex_unlock(&radio_mutex);
 }
@@ -398,9 +474,12 @@ static void scan_window_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
     k_mutex_lock(&radio_mutex, K_FOREVER);
+    bool scan_was_active = scan_active;
     int ret = start_status_scan_locked();
     if (ret == 0) {
-        k_work_reschedule(&scan_stop_work, K_MSEC(STATUS_SCAN_MS));
+        if (!scan_was_active || !scan_stop_scheduled) {
+            schedule_scan_stop_locked(STATUS_SCAN_MS);
+        }
         k_work_reschedule(&scan_window_work, STATUS_SCAN_INTERVAL);
     } else if (ret == -EBUSY) {
         k_work_reschedule(&scan_window_work,
@@ -415,8 +494,7 @@ void ble_bthome_start_status_scan_from_motion(void)
 {
     k_mutex_lock(&radio_mutex, K_FOREVER);
     if (start_status_scan_locked() == 0) {
-        k_work_cancel_delayable(&scan_stop_work);
-        k_work_reschedule(&scan_stop_work, K_MSEC(STATUS_SCAN_MS));
+        schedule_scan_stop_locked(STATUS_SCAN_MS);
     }
     k_mutex_unlock(&radio_mutex);
 }

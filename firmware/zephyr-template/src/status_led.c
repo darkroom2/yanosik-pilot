@@ -184,6 +184,7 @@ void trigger_status(const struct status_cmd *cmd)
     if (cmd == NULL) {
         return;
     }
+    /* PLT1 requires a tone; local statuses may use 0/0 for silence. */
     if (cmd->blinks < 1U || cmd->blinks > 8U ||
         cmd->beep_freq_hz > 5000U || cmd->beep_ms > 500U) {
         LOG_WRN("Rejected invalid status command");

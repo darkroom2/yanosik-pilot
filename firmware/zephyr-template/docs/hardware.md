@@ -76,8 +76,23 @@ Statusy trafiają do kolejki FIFO ośmiu pozycji. Komenda o ściśle wyższym
 priorytecie przerywa aktywny status; status o równym lub niższym priorytecie
 czeka w kolejce. Komenda bez dźwięku nie zmienia PWM, chyba że przerywa aktywny
 status z trwającym tonem. Błąd startu reklamy kończy bieżący burst, zeruje jego
-licznik pakietów i planuje ponowienie skanowania po 200 ms. Błędy zatrzymania
-skanowania lub reklamy są logowane i ponawiane przez work.
+licznik pakietów i planuje ponowienie skanowania po 200 ms. Nieudane
+zatrzymanie radia podczas burstu (`bthome_burst_handler` i
+`bthome_burst_stop_handler`) jest ponawiane co 15 ms, maksymalnie pięć razy;
+zamykanie okna przez `scan_stop_handler` ponawia się co 200 ms, również
+maksymalnie pięć razy. Po wyczerpaniu limitu firmware loguje błąd i czyści
+wewnętrzne flagi aktywności, ale zachowuje informację, że stan kontrolera jest
+niepewny. Następna operacja startu najpierw próbuje uzgodnić radio przez API
+stop albo przyjmuje `-EALREADY`; nie ma nieograniczonej pętli work. Po
+rezygnacji z burstu skanowanie jest ponawiane po 200 ms; po wyczerpaniu prób
+zamknięcia okna kolejna próba nastąpi przy następnym oknie okresowym lub
+żądaniu skanowania wywołanym ruchem.
+
+Okno rozpoczęte okresowo trwa 200 ms. Jeśli skanowanie jest już aktywne i ma
+zaplanowane zatrzymanie, obsługa okresowa nie przesuwa jego terminu; gdy terminu
+brak (także po przyjęciu `-EALREADY`), ustawia 200 ms. Żądanie wywołane ruchem
+zawsze ustawia termin 200 ms od tego żądania, również gdy rozszerza już aktywne
+okno.
 
 CS LIS2DH na P0.07 jest ustawiany wysoko w `board_early_init` przed inicjalizacją
 czujnika. Firmware konfiguruje rejestry ruchu przez I2C, odczytuje rejestr
@@ -99,6 +114,12 @@ Obsługiwane zdarzenie ruchu wysyła BTHome `0x21, 0x01` i `PLT1` `'M', 1`.
 Inicjalizacja przerwania jest warunkowana powodzeniem konfiguracji rejestrów i
 wyczyszczenia zatrzasku. Błąd zatrzymuje uzbrajanie INT1, zamiast pozostawiać
 czujnik w nieokreślonym stanie.
+
+Po obsłużeniu zdarzenia firmware ponownie sprawdza P0.03. Utrzymujący się stan
+wysoki lub błąd odczytu INT1 jest ponawiany najwyżej osiem razy: co 10 ms dla aktywnej linii i co 100 ms dla błędu odczytu GPIO/I2C. Po ośmiu
+ponowieniach firmware loguje ostrzeżenie i przestaje reschedulować work do
+kolejnego zbocza INT1; licznik jest też zerowany po odczytaniu nieaktywnej
+linii.
 
 Przed uznaniem zachowania za zweryfikowane na sprzęcie sprawdź:
 

@@ -340,6 +340,78 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("k_mutex_lock(&radio_mutex, K_FOREVER)", motion_scan)
         self.assertIn("start_status_scan_locked()", motion_scan)
 
+    def test_burst_radio_stop_retries_are_fast_and_bounded(self):
+        ble = (self.project / "src" / "ble_bthome.c").read_text()
+
+        self.assertIn("#define BURST_RADIO_RETRY_MS 15U", ble)
+        self.assertIn("#define RADIO_STOP_RETRY_LIMIT 5U", ble)
+        burst_handler = ble.split(
+            "static void bthome_burst_handler", 1
+        )[1].split("\n}\n", 1)[0]
+        burst_stop_handler = ble.split(
+            "static void bthome_burst_stop_handler", 1
+        )[1].split("\n}\n", 1)[0]
+        scan_stop_handler = ble.split(
+            "static void scan_stop_handler", 1
+        )[1].split("\n}\n", 1)[0]
+
+        self.assertIn("radio_stop_retry_exhausted", burst_handler)
+        self.assertIn("K_MSEC(BURST_RADIO_RETRY_MS)", burst_handler)
+        self.assertIn("radio_stop_retry_exhausted", burst_stop_handler)
+        self.assertIn("K_MSEC(BURST_RADIO_RETRY_MS)", burst_stop_handler)
+        self.assertIn("radio_stop_retry_exhausted", scan_stop_handler)
+        self.assertIn("scan_active = false", scan_stop_handler)
+        self.assertIn("scan_state_uncertain", ble)
+        self.assertIn("adv_state_uncertain", ble)
+        self.assertIn("if (!scan_active && !scan_state_uncertain)", ble)
+        self.assertIn("if (!adv_active && !adv_state_uncertain)", ble)
+
+    def test_scan_window_preserves_existing_stop_and_motion_extends_it(self):
+        ble = (self.project / "src" / "ble_bthome.c").read_text()
+        scan_window = ble.split(
+            "static void scan_window_handler", 1
+        )[1].split("\n}\n", 1)[0]
+        motion_scan = ble.split(
+            "void ble_bthome_start_status_scan_from_motion", 1
+        )[1].split("\n}\n", 1)[0]
+
+        self.assertIn("scan_stop_scheduled", ble)
+        self.assertIn("scan_was_active", scan_window)
+        self.assertIn("!scan_was_active || !scan_stop_scheduled", scan_window)
+        self.assertIn("schedule_scan_stop_locked(STATUS_SCAN_MS)", scan_window)
+        self.assertIn("schedule_scan_stop_locked(STATUS_SCAN_MS)", motion_scan)
+
+    def test_int1_retries_stop_after_a_bounded_count_until_next_edge(self):
+        motion = (self.project / "src" / "motion.c").read_text()
+        handler = motion.split(
+            "static void accel_int1_handler", 1
+        )[1].split("\n}\n", 1)[0]
+        isr = motion.split(
+            "static void accel_int1_isr", 1
+        )[1].split("\n}\n", 1)[0]
+
+        self.assertIn("#define INT1_RETRY_LIMIT 8U", motion)
+        self.assertIn("schedule_int1_retry", handler)
+        self.assertIn("schedule_int1_retry", motion.split(
+            "static void retry_int1_if_asserted", 1
+        )[1].split("\n}\n", 1)[0])
+        self.assertIn("int1_edge_generation++", isr)
+        self.assertIn("LOG_WRN", motion)
+        self.assertIn("int1_edge_generation", motion)
+        self.assertIn("int1_edge_generation != captured_generation", motion)
+        self.assertIn("k_work_reschedule(&accel_int1_work, K_NO_WAIT)", motion)
+        self.assertIn(
+            "uint32_t handler_generation = int1_edge_generation", handler
+        )
+        self.assertIn("retry_int1_if_asserted(handler_generation)", handler)
+
+    def test_main_checks_chip_select_gpio_readiness_before_motion_init(self):
+        main = (self.project / "src" / "main.c").read_text()
+
+        self.assertIn(
+            "if (!accel_cs_ready || !gpio_is_ready_dt(&accel_cs))", main
+        )
+
     def test_status_priority_does_not_preempt_equal_priority(self):
         status_led = (self.project / "src" / "status_led.c").read_text()
         trigger_status = status_led.split("void trigger_status", 1)[1].split(
