@@ -13,15 +13,17 @@ class BuzzerTestProject(unittest.TestCase):
         self.assertIn("&pwm0", overlay)
         self.assertIn('status = "disabled"', overlay)
 
-    def test_application_uses_nrfx_pwm_and_button_controls(self):
+    def test_application_uses_nrf_pwm_registers_and_button_controls(self):
         main = (self.project / "src" / "main.c").read_text()
 
-        self.assertIn("NRFX_PWM_INSTANCE(0)", main)
-        self.assertIn("NRF_PWM_CLK_16MHz", main)
-        self.assertIn("NRF_PWM_LOAD_INDIVIDUAL", main)
+        self.assertIn("NRF_PWM0->PSEL.OUT[0]", main)
+        self.assertIn("PWM_CLOCK_HZ          16000000UL", main)
+        self.assertIn("PWM_DECODER_LOAD_Individual", main)
         self.assertIn("NRF_GPIO_PIN_H0H1", main)
-        self.assertIn("channel_1 = (uint16_t)(half | 0x8000U)", main)
-        self.assertIn("nrfx_pwm_stop(&pwm_instance, false)", main)
+        self.assertIn("pwm_seq[1] = (uint16_t)(half | 0x8000U)", main)
+        self.assertIn("NRF_PWM0->TASKS_STOP = 1", main)
+        self.assertIn("while (NRF_PWM0->EVENTS_STOPPED == 0)", main)
+        self.assertIn("NRF_PWM0->SEQ[0].PTR = (uint32_t)pwm_seq", main)
         self.assertIn("change_frequency(50)", main)
         self.assertIn("change_frequency(-50)", main)
 

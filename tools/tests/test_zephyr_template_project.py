@@ -177,6 +177,7 @@ class ZephyrTemplateProject(unittest.TestCase):
         status_led = (self.project / "src" / "status_led.c").read_text()
         ble = (self.project / "src" / "ble_bthome.c").read_text()
         motion = (self.project / "src" / "motion.c").read_text()
+        lis2dh_init = (self.project / "src" / "lis2dh_init.c").read_text()
 
         self.assertIn("DEBOUNCE_MS", buttons)
         self.assertIn("DOUBLE_CLICK_MS", buttons)
@@ -185,9 +186,10 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("BTHOME_BURST_COUNT", ble)
         self.assertIn("BT_DATA_SVC_DATA16", ble)
         self.assertIn("0x3A", ble)
-        self.assertIn("0x21, 0x09", motion)
-        self.assertIn("0x32, 0x18", motion)
-        self.assertIn("0x33, 0x02", motion)
+        self.assertIn("lis2dh_configure_wake_on_motion", motion)
+        self.assertIn("{0x21, 0x09}", lis2dh_init)
+        self.assertIn("{0x32, 0x18}", lis2dh_init)
+        self.assertIn("{0x33, 0x02}", lis2dh_init)
         self.assertIn("MOTION_SCAN_COOLDOWN_MS", motion)
         self.assertIn("BT_LE_ADV_PARAM", ble)
         self.assertIn("GPIO_INT_EDGE_BOTH", buttons)
@@ -224,7 +226,7 @@ class ZephyrTemplateProject(unittest.TestCase):
             "void ble_bthome_burst_button_event", 1
         )[0]
         self.assertIn("packets >= request.repeat_count", bthome_handler)
-        self.assertIn("stop_advertising()", bthome_handler)
+        self.assertIn("stop_advertising_locked()", bthome_handler)
         self.assertIn("K_MSEC(interval_ms)", bthome_handler)
 
         self.assertIn("build_bthome_ad", bthome_handler)
@@ -255,9 +257,8 @@ class ZephyrTemplateProject(unittest.TestCase):
             "static bool status_ad_callback", 1
         )[0]
         self.assertIn("k_work_cancel_delayable(&bthome_burst_stop_work)", burst)
-        self.assertIn("bool abort_scan = false", ble)
-        self.assertIn("abort_scan = cancel_requested || burst_active", ble)
-        self.assertIn("scan_active = !abort_scan", ble)
+        self.assertIn("k_work_cancel_delayable(&scan_stop_work)", burst)
+        self.assertIn("K_MUTEX_DEFINE(radio_mutex)", ble)
 
     def test_led_cycle_ends_without_unconditional_restart(self):
         status_led = (self.project / "src" / "status_led.c").read_text()
@@ -270,14 +271,12 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("else if (has_next_status)", handler)
         self.assertNotIn("stop_pwm();\n    set_rgb(false, false, false)", handler)
 
-    def test_status_frame_rejects_zero_and_out_of_range_blinks_and_beep(self):
+    def test_status_frame_callback_uses_shared_decoder(self):
         ble = (self.project / "src" / "ble_bthome.c").read_text()
 
-        self.assertIn("cmd.blinks < 1U", ble)
-        self.assertIn("cmd.blinks > 8U", ble)
-        self.assertIn("cmd.beep_ms < 1U", ble)
-        self.assertIn("cmd.beep_ms > 500U", ble)
-        self.assertIn("cmd.beep_freq_hz < 1U", ble)
+        self.assertIn("plt1_status_decode(data->data, data->data_len, &cmd)", ble)
+        self.assertIn("PLT1_STATUS_NOT_MATCHED", ble)
+        self.assertIn("PLT1_STATUS_INVALID", ble)
 
     def test_accel_int1_keeps_no_dts_pull_configuration(self):
         overlay = (self.project / "zephyr" / "app.overlay").read_text()
@@ -292,14 +291,22 @@ class ZephyrTemplateProject(unittest.TestCase):
     def test_radio_burst_and_scan_state_are_serialized(self):
         ble = (self.project / "src" / "ble_bthome.c").read_text()
 
-        self.assertIn("static struct k_spinlock radio_lock;", ble)
+        self.assertIn("K_MUTEX_DEFINE(radio_mutex);", ble)
         self.assertIn("burst_active", ble)
         self.assertIn("scan_active", ble)
         self.assertIn("adv_active", ble)
-        self.assertIn("k_spin_lock(&radio_lock", ble)
-        self.assertIn("k_work_cancel_delayable(&scan_stop_work)", ble)
+        for handler in (
+            "bthome_burst_handler",
+            "bthome_burst_stop_handler",
+            "scan_stop_handler",
+            "scan_window_handler",
+            "start_burst",
+        ):
+            body = ble.split("static void " + handler, 1)[1]
+            body = body.split("\n}\n", 1)[0]
+            self.assertIn("k_mutex_lock(&radio_mutex, K_FOREVER)", body)
 
-    def test_radio_burst_state_uses_generation_and_radio_lock(self):
+    def test_radio_burst_state_uses_generation_and_mutex(self):
         ble = (self.project / "src" / "ble_bthome.c").read_text()
 
         for name in (
@@ -311,6 +318,7 @@ class ZephyrTemplateProject(unittest.TestCase):
             self.assertIn(name, ble)
         self.assertIn("bthome_packet_id++", ble)
         self.assertIn("bthome_burst_generation++", ble)
+        self.assertIn("k_mutex_lock(&radio_mutex, K_FOREVER)", ble)
 
     def test_status_scan_retries_busy_with_short_interval(self):
         ble = (self.project / "src" / "ble_bthome.c").read_text()
@@ -320,14 +328,17 @@ class ZephyrTemplateProject(unittest.TestCase):
         self.assertIn("K_MSEC(STATUS_SCAN_RETRY_MS)", ble)
         self.assertIn("STATUS_SCAN_INTERVAL", ble)
 
-    def test_status_scan_start_supports_cancel_during_start(self):
+    def test_status_scan_start_and_motion_extension_are_mutex_serialized(self):
         ble = (self.project / "src" / "ble_bthome.c").read_text()
 
-        self.assertIn("scan_cancel_requested", ble)
-        self.assertIn("if (scan_starting)", ble)
+        self.assertIn("static int start_status_scan_locked(void)", ble)
         self.assertIn("bt_le_scan_start(&scan_param, device_found)", ble)
-        self.assertIn("cancel_requested || burst_active", ble)
-        self.assertIn("bt_le_scan_stop()", ble)
+        self.assertIn("stop_status_scan_locked()", ble)
+        motion_scan = ble.split(
+            "void ble_bthome_start_status_scan_from_motion", 1
+        )[1].split("\n}", 1)[0]
+        self.assertIn("k_mutex_lock(&radio_mutex, K_FOREVER)", motion_scan)
+        self.assertIn("start_status_scan_locked()", motion_scan)
 
     def test_status_priority_does_not_preempt_equal_priority(self):
         status_led = (self.project / "src" / "status_led.c").read_text()
@@ -335,7 +346,8 @@ class ZephyrTemplateProject(unittest.TestCase):
             "int status_led_init", 1
         )[0]
 
-        self.assertIn("!active_status_present || cmd->prio > active_prio", trigger_status)
+        self.assertIn("!active_status_present || cancel_active", trigger_status)
+        self.assertIn("status_command_preempts_active", trigger_status)
         self.assertIn("active_status_present", status_led)
 
     def test_pwm_and_status_queue_error_paths_are_diagnosed(self):

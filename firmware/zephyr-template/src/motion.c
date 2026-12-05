@@ -8,6 +8,7 @@
 #include "pilot_events.h"
 #include "status_led.h"
 #include "ble_bthome.h"
+#include "lis2dh_init.h"
 
 LOG_MODULE_DECLARE(pilot);
 
@@ -15,13 +16,25 @@ LOG_MODULE_DECLARE(pilot);
 
 static const struct gpio_dt_spec accel_int1 =
     GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), accel_int1_gpios);
-static const struct i2c_dt_spec accel_i2c =
+static struct i2c_dt_spec accel_i2c =
     I2C_DT_SPEC_GET(DT_ALIAS(accel0));
 
 static struct gpio_callback accel_int1_cb;
-static struct k_work accel_int1_work;
+static struct k_work_delayable accel_int1_work;
 static struct k_work motion_scan_work;
 static int64_t last_motion_scan_ms = -MOTION_SCAN_COOLDOWN_MS;
+
+static int lis2dh_write_reg(void *context, uint8_t reg, uint8_t value)
+{
+    struct i2c_dt_spec *i2c = context;
+    return i2c_reg_write_byte_dt(i2c, reg, value);
+}
+
+static int lis2dh_read_reg(void *context, uint8_t reg, uint8_t *value)
+{
+    struct i2c_dt_spec *i2c = context;
+    return i2c_reg_read_byte_dt(i2c, reg, value);
+}
 
 static int init_lis2dh_interrupt(void)
 {
@@ -29,33 +42,13 @@ static int init_lis2dh_interrupt(void)
         return -ENODEV;
     }
 
-    const struct {
-        uint8_t reg;
-        uint8_t value;
-    } lis_config[] = {
-        {0x20, 0x57},
-        {0x21, 0x09},
-        {0x22, 0x40},
-        {0x23, 0x88},
-        {0x24, 0x08},
-        {0x30, 0x2A},
-        {0x32, 0x18},
-        {0x33, 0x02},
-    };
-    for (size_t i = 0U; i < ARRAY_SIZE(lis_config); i++) {
-        if (i2c_reg_write_byte_dt(&accel_i2c,
-                                  lis_config[i].reg,
-                                  lis_config[i].value) != 0) {
-            LOG_ERR("LIS2DH register 0x%02x configuration failed",
-                    lis_config[i].reg);
-            return -EIO;
-        }
+    int ret = lis2dh_configure_wake_on_motion(
+        &accel_i2c, lis2dh_write_reg, lis2dh_read_reg);
+    if (ret != 0) {
+        LOG_ERR("LIS2DH configuration or interrupt latch clear failed: %d",
+                ret);
     }
-
-    uint8_t dummy;
-    (void)i2c_reg_read_byte_dt(&accel_i2c, 0x26, &dummy);
-    (void)i2c_reg_read_byte_dt(&accel_i2c, 0x31, &dummy);
-    return 0;
+    return ret;
 }
 
 static void motion_scan_handler(struct k_work *work)
@@ -64,15 +57,34 @@ static void motion_scan_handler(struct k_work *work)
     ble_bthome_start_status_scan_from_motion();
 }
 
+static void retry_int1_if_asserted(void)
+{
+    int pin_state = gpio_pin_get_dt(&accel_int1);
+    if (pin_state < 0) {
+        LOG_ERR("LIS2DH INT1 GPIO read failed: %d", pin_state);
+        k_work_reschedule(&accel_int1_work, K_MSEC(100));
+    } else if (pin_state > 0) {
+        k_work_reschedule(&accel_int1_work, K_MSEC(10));
+    }
+}
+
 static void accel_int1_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
     uint8_t src = 0U;
     int64_t now_ms = k_uptime_get();
 
-    if (i2c_reg_read_byte_dt(&accel_i2c, 0x31, &src) == 0) {
-        LOG_DBG("LIS2DH INT1 source=0x%02x", src);
+    int ret = i2c_reg_read_byte_dt(&accel_i2c, 0x31, &src);
+    if (ret != 0) {
+        LOG_ERR("LIS2DH INT1 source read failed: %d; retrying", ret);
+        k_work_reschedule(&accel_int1_work, K_MSEC(100));
+        return;
     }
+    if ((src & BIT(6)) == 0U) {
+        retry_int1_if_asserted();
+        return;
+    }
+    LOG_DBG("LIS2DH INT1 source=0x%02x", src);
 
     ble_bthome_burst_motion_event(MOTION_EVT_MOVE);
 
@@ -88,18 +100,20 @@ static void accel_int1_handler(struct k_work *work)
         last_motion_scan_ms = now_ms;
         k_work_submit(&motion_scan_work);
     }
+
+    retry_int1_if_asserted();
 }
 
 static void accel_int1_isr(const struct device *dev,
                            struct gpio_callback *cb, uint32_t pins)
 {
     ARG_UNUSED(dev); ARG_UNUSED(cb); ARG_UNUSED(pins);
-    k_work_submit(&accel_int1_work);
+    k_work_reschedule(&accel_int1_work, K_NO_WAIT);
 }
 
 int motion_init(void)
 {
-    k_work_init(&accel_int1_work, accel_int1_handler);
+    k_work_init_delayable(&accel_int1_work, accel_int1_handler);
     k_work_init(&motion_scan_work, motion_scan_handler);
 
     if (!device_is_ready(accel_i2c.bus)) {

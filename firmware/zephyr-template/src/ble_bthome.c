@@ -1,3 +1,5 @@
+#include <errno.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/gap.h>
@@ -6,6 +8,7 @@
 #include <zephyr/sys/util.h>
 
 #include "ble_bthome.h"
+#include "plt1_status.h"
 #include "status_led.h"
 
 LOG_MODULE_DECLARE(pilot);
@@ -51,42 +54,41 @@ static uint8_t status_input_head;
 static uint8_t status_input_tail;
 static uint8_t status_input_count;
 static struct k_spinlock status_lock;
-static struct k_spinlock radio_lock;
+K_MUTEX_DEFINE(radio_mutex);
 static bool scan_active;
 static bool adv_active;
 static bool burst_active;
-static bool scan_starting;
-static bool scan_cancel_requested;
 static uint32_t bthome_burst_generation;
 static uint32_t bthome_burst_stop_generation;
 
-static void stop_status_scan(void)
+static int stop_status_scan_locked(void)
 {
-    k_work_cancel_delayable(&scan_stop_work);
-    k_spinlock_key_t key = k_spin_lock(&radio_lock);
-    bool should_stop = scan_active;
-    scan_active = false;
-    if (scan_starting) {
-        scan_cancel_requested = true;
-        should_stop = false;
-    } else {
-        scan_cancel_requested = false;
+    if (!scan_active) {
+        return 0;
     }
-    k_spin_unlock(&radio_lock, key);
-    if (should_stop) {
-        (void)bt_le_scan_stop();
+
+    int ret = bt_le_scan_stop();
+    if (ret == 0 || ret == -EALREADY) {
+        scan_active = false;
+        return 0;
     }
+    LOG_WRN("Passive status scan stop failed: %d", ret);
+    return ret;
 }
 
-static void stop_advertising(void)
+static int stop_advertising_locked(void)
 {
-    k_spinlock_key_t key = k_spin_lock(&radio_lock);
-    bool should_stop = adv_active;
-    adv_active = false;
-    k_spin_unlock(&radio_lock, key);
-    if (should_stop) {
-        (void)bt_le_adv_stop();
+    if (!adv_active) {
+        return 0;
     }
+
+    int ret = bt_le_adv_stop();
+    if (ret == 0 || ret == -EALREADY) {
+        adv_active = false;
+        return 0;
+    }
+    LOG_WRN("BTHome advertisement stop failed: %d", ret);
+    return ret;
 }
 
 static bool status_input_enqueue(const struct status_cmd *cmd)
@@ -191,20 +193,25 @@ static size_t build_bthome_ad(struct bthome_burst_request *request,
 static void bthome_burst_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
-    uint32_t generation;
-    struct bthome_burst_request request;
-
-    k_spinlock_key_t key = k_spin_lock(&radio_lock);
+    k_mutex_lock(&radio_mutex, K_FOREVER);
     if (!burst_active) {
-        k_spin_unlock(&radio_lock, key);
+        k_mutex_unlock(&radio_mutex);
         return;
     }
-    generation = bthome_burst_generation;
-    request = bthome_burst_request;
-    k_spin_unlock(&radio_lock, key);
+    uint32_t generation = bthome_burst_generation;
+    struct bthome_burst_request request = bthome_burst_request;
 
-    stop_status_scan();
-    stop_advertising();
+    k_work_cancel_delayable(&scan_stop_work);
+    int ret = stop_status_scan_locked();
+    if (ret == 0) {
+        ret = stop_advertising_locked();
+    }
+    if (ret != 0) {
+        k_work_reschedule(&bthome_burst_work,
+                          K_MSEC(STATUS_SCAN_RETRY_MS));
+        k_mutex_unlock(&radio_mutex);
+        return;
+    }
 
     uint8_t flags[1];
     uint8_t svc_data[9];
@@ -215,65 +222,64 @@ static void bthome_burst_handler(struct k_work *work)
 
     static const struct bt_le_adv_param adv_param =
         BT_LE_ADV_PARAM_INIT(BT_LE_ADV_OPT_USE_IDENTITY, 32U, 48U, NULL);
-    if (bt_le_adv_start(&adv_param, ad, ad_count, NULL, 0) != 0) {
-        LOG_WRN("BTHome burst advertisement failed");
-        key = k_spin_lock(&radio_lock);
-        if (bthome_burst_generation == generation) {
-            bthome_burst_request.packets_sent = 0U;
-            burst_active = false;
-        }
-        k_spin_unlock(&radio_lock, key);
-        return;
-    }
-    key = k_spin_lock(&radio_lock);
-    if (bthome_burst_generation == generation) {
-        adv_active = true;
-        bthome_burst_request.packets_sent++;
-        uint8_t packets = bthome_burst_request.packets_sent;
-        uint32_t interval_ms = bthome_burst_request.interval_ms;
-        k_spin_unlock(&radio_lock, key);
-        if (packets >= request.repeat_count) {
-            key = k_spin_lock(&radio_lock);
-            bthome_burst_stop_generation = bthome_burst_generation;
-            k_spin_unlock(&radio_lock, key);
-            k_work_reschedule(&bthome_burst_stop_work,
-                              K_MSEC(interval_ms));
+    ret = bt_le_adv_start(&adv_param, ad, ad_count, NULL, 0);
+    if (ret != 0) {
+        LOG_WRN("BTHome burst advertisement failed: %d", ret);
+        if (ret == -EALREADY) {
+            adv_active = true;
+            (void)stop_advertising_locked();
         } else {
-            k_work_reschedule(&bthome_burst_work,
-                              K_MSEC(interval_ms));
+            adv_active = false;
         }
+        bthome_burst_request.packets_sent = 0U;
+        burst_active = false;
+        k_work_reschedule(&scan_window_work,
+                          K_MSEC(STATUS_SCAN_RETRY_MS));
+        k_mutex_unlock(&radio_mutex);
         return;
     }
-    k_spin_unlock(&radio_lock, key);
-    (void)bt_le_adv_stop();
+
+    adv_active = true;
+    bthome_burst_request.packets_sent++;
+    uint8_t packets = bthome_burst_request.packets_sent;
+    uint32_t interval_ms = bthome_burst_request.interval_ms;
+    if (packets >= request.repeat_count) {
+        bthome_burst_stop_generation = generation;
+        k_work_reschedule(&bthome_burst_stop_work,
+                          K_MSEC(interval_ms));
+    } else {
+        k_work_reschedule(&bthome_burst_work,
+                          K_MSEC(interval_ms));
+    }
+    k_mutex_unlock(&radio_mutex);
 }
 
 static void bthome_burst_stop_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
-    k_spinlock_key_t key = k_spin_lock(&radio_lock);
-    bool stop_current_burst =
-        bthome_burst_stop_generation == bthome_burst_generation;
-    k_spin_unlock(&radio_lock, key);
-    if (!stop_current_burst) {
+    k_mutex_lock(&radio_mutex, K_FOREVER);
+    if (bthome_burst_stop_generation != bthome_burst_generation) {
+        k_mutex_unlock(&radio_mutex);
         return;
     }
-    stop_advertising();
-    key = k_spin_lock(&radio_lock);
+
+    if (stop_advertising_locked() != 0) {
+        k_work_reschedule(&bthome_burst_stop_work,
+                          K_MSEC(STATUS_SCAN_RETRY_MS));
+        k_mutex_unlock(&radio_mutex);
+        return;
+    }
     burst_active = false;
     bthome_burst_request.packets_sent = 0U;
-    k_spin_unlock(&radio_lock, key);
+    k_mutex_unlock(&radio_mutex);
 }
 
 static void start_burst(struct bthome_burst_request *request)
 {
+    k_mutex_lock(&radio_mutex, K_FOREVER);
     k_work_cancel_delayable(&bthome_burst_work);
     k_work_cancel_delayable(&bthome_burst_stop_work);
     k_work_cancel_delayable(&scan_stop_work);
-    stop_status_scan();
-    stop_advertising();
-
-    k_spinlock_key_t key = k_spin_lock(&radio_lock);
     burst_active = true;
     bthome_packet_id++;
     request->packet_id = bthome_packet_id;
@@ -282,8 +288,8 @@ static void start_burst(struct bthome_burst_request *request)
     request->interval_ms = BTHOME_BURST_MS;
     bthome_burst_request = *request;
     bthome_burst_generation++;
-    k_spin_unlock(&radio_lock, key);
     k_work_reschedule(&bthome_burst_work, K_NO_WAIT);
+    k_mutex_unlock(&radio_mutex);
 }
 
 void ble_bthome_burst_button_event(bool plus, enum btn_event_type event)
@@ -309,27 +315,17 @@ void ble_bthome_burst_motion_event(enum motion_event_type event)
 static bool status_ad_callback(struct bt_data *data, void *user_data)
 {
     ARG_UNUSED(user_data);
-    if (data->type != BT_DATA_MANUFACTURER_DATA ||
-        data->data_len < 13U ||
-        data->data[0] != 0xFF || data->data[1] != 0xFF ||
-        data->data[2] != 'P' || data->data[3] != 'L' ||
-        data->data[4] != 'T' || data->data[5] != '1') {
+    if (data->type != BT_DATA_MANUFACTURER_DATA) {
         return true;
     }
 
-    struct status_cmd cmd = {
-        .prio = data->data[6],
-        .rgb_mask = data->data[7],
-        .blinks = data->data[8],
-        .beep_freq_hz = (uint16_t)data->data[9] |
-                        ((uint16_t)data->data[10] << 8),
-        .beep_ms = (uint16_t)data->data[11] |
-                   ((uint16_t)data->data[12] << 8),
-    };
-    if (cmd.prio > PRIO_HIGH || cmd.rgb_mask > 0x07U ||
-        cmd.blinks < 1U || cmd.blinks > 8U ||
-        cmd.beep_freq_hz < 1U || cmd.beep_freq_hz > 5000U ||
-        cmd.beep_ms < 1U || cmd.beep_ms > 500U) {
+    struct status_cmd cmd;
+    enum plt1_status_result result =
+        plt1_status_decode(data->data, data->data_len, &cmd);
+    if (result == PLT1_STATUS_NOT_MATCHED) {
+        return true;
+    }
+    if (result == PLT1_STATUS_INVALID) {
         LOG_WRN("Rejected invalid Home Assistant status frame");
         return true;
     }
@@ -350,30 +346,59 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi,
     bt_data_parse(ad, status_ad_callback, NULL);
 }
 
-static int start_status_scan(void);
+static int start_status_scan_locked(void)
+{
+    if (burst_active) {
+        return -EBUSY;
+    }
+    if (scan_active) {
+        return 0;
+    }
+
+    int ret = stop_advertising_locked();
+    if (ret != 0) {
+        return ret;
+    }
+
+    struct bt_le_scan_param scan_param = {
+        .type = BT_LE_SCAN_TYPE_PASSIVE,
+        .options = BT_LE_SCAN_OPT_NONE,
+        .interval = BT_GAP_SCAN_FAST_INTERVAL,
+        .window = BT_GAP_SCAN_FAST_WINDOW,
+    };
+    ret = bt_le_scan_start(&scan_param, device_found);
+    if (ret == 0) {
+        scan_active = true;
+        return 0;
+    }
+    if (ret == -EALREADY) {
+        LOG_WRN("Passive status scan was already active; adopting it");
+        scan_active = true;
+        return 0;
+    }
+
+    scan_active = false;
+    LOG_ERR("Passive status scan start failed: %d", ret);
+    return ret;
+}
 
 static void scan_stop_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
-    k_spinlock_key_t key = k_spin_lock(&radio_lock);
-    bool should_stop = scan_active;
-    scan_active = false;
-    if (scan_starting) {
-        scan_cancel_requested = true;
-        should_stop = false;
-    } else {
-        scan_cancel_requested = false;
+    k_mutex_lock(&radio_mutex, K_FOREVER);
+    int ret = stop_status_scan_locked();
+    if (ret != 0) {
+        k_work_reschedule(&scan_stop_work,
+                          K_MSEC(STATUS_SCAN_RETRY_MS));
     }
-    k_spin_unlock(&radio_lock, key);
-    if (should_stop) {
-        (void)bt_le_scan_stop();
-    }
+    k_mutex_unlock(&radio_mutex);
 }
 
 static void scan_window_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
-    int ret = start_status_scan();
+    k_mutex_lock(&radio_mutex, K_FOREVER);
+    int ret = start_status_scan_locked();
     if (ret == 0) {
         k_work_reschedule(&scan_stop_work, K_MSEC(STATUS_SCAN_MS));
         k_work_reschedule(&scan_window_work, STATUS_SCAN_INTERVAL);
@@ -383,63 +408,17 @@ static void scan_window_handler(struct k_work *work)
     } else {
         k_work_reschedule(&scan_window_work, STATUS_SCAN_INTERVAL);
     }
-}
-
-static int start_status_scan(void)
-{
-    k_spinlock_key_t key = k_spin_lock(&radio_lock);
-    if (burst_active) {
-        k_spin_unlock(&radio_lock, key);
-        return -EBUSY;
-    }
-    if (scan_active || scan_starting) {
-        k_spin_unlock(&radio_lock, key);
-        k_work_cancel_delayable(&scan_stop_work);
-        k_work_reschedule(&scan_stop_work, K_MSEC(STATUS_SCAN_MS));
-        return 0;
-    }
-    scan_starting = true;
-    bool stop_adv = adv_active;
-    adv_active = false;
-    k_spin_unlock(&radio_lock, key);
-    if (stop_adv) {
-        (void)bt_le_adv_stop();
-    }
-
-    struct bt_le_scan_param scan_param = {
-        .type = BT_LE_SCAN_TYPE_PASSIVE,
-        .options = BT_LE_SCAN_OPT_NONE,
-        .interval = BT_GAP_SCAN_FAST_INTERVAL,
-        .window = BT_GAP_SCAN_FAST_WINDOW,
-    };
-    int ret = bt_le_scan_start(&scan_param, device_found);
-    k_spinlock_key_t state_key = k_spin_lock(&radio_lock);
-    scan_starting = false;
-    bool cancel_requested = scan_cancel_requested;
-    scan_cancel_requested = false;
-    bool abort_scan = false;
-    if (ret != 0) {
-        scan_active = false;
-        LOG_ERR("Passive status scan start failed: %d", ret);
-    } else {
-        abort_scan = cancel_requested || burst_active;
-        scan_active = !abort_scan;
-    }
-    k_spin_unlock(&radio_lock, state_key);
-
-    if (ret == 0 && abort_scan) {
-        (void)bt_le_scan_stop();
-        return -EBUSY;
-    }
-    return ret;
+    k_mutex_unlock(&radio_mutex);
 }
 
 void ble_bthome_start_status_scan_from_motion(void)
 {
-    if (start_status_scan() == 0) {
+    k_mutex_lock(&radio_mutex, K_FOREVER);
+    if (start_status_scan_locked() == 0) {
         k_work_cancel_delayable(&scan_stop_work);
         k_work_reschedule(&scan_stop_work, K_MSEC(STATUS_SCAN_MS));
     }
+    k_mutex_unlock(&radio_mutex);
 }
 
 int ble_bthome_init(void)

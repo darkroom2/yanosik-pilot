@@ -519,11 +519,12 @@ wynika z samego formatu BTHome. BTHome jest głównie formatem rozgłoszeniowym,
 natomiast odbiór statusu może używać krótkiego okna skanowania lub własnego
 serwisu GATT połączonego na żądanie.
 
-`P0.03/INT1` LIS2DH jest zadeklarowany jako opcjonalne wyjście przerwania w
-overlay. Sprzętowa konfiguracja rejestrów przerwań LIS2DH i potwierdzenie
-wybudzania ruchu pozostają do wykonania. Peryferia są ograniczone do krótkich
-impulsów, a głębokie uśpienie, tryb System OFF i finalne limity poboru wymagają
-następnych pomiarów na płytce.
+Firmware programowo konfiguruje wake-on-motion LIS2DH, czyści zatrzask `INT1`
+odczytem `INT1_SRC` przed uzbrojeniem P0.03 i ponawia błędy odczytu. Ta ścieżka
+jest zaimplementowana, ale jej zachowanie przy kolejnych zdarzeniach ruchu nie
+jest jeszcze potwierdzone pomiarami na płytce. Peryferia są ograniczone do
+krótkich impulsów; głębokie uśpienie, tryb System OFF i finalne limity poboru
+wymagają następnych pomiarów sprzętowych.
 
 Potwierdzono sprzętowo zielony błysk po starcie oraz logi RTT:
 `LIS2DH ready on I2C0 (SCL=P0.12, SDA=P0.11, ADDR=0x19)` i jeden odczyt
@@ -540,6 +541,14 @@ Zbuduj szablon środowiskiem `nrf52_dk`:
 ```powershell
 uv run pio run --project-dir firmware\zephyr-template -e nrf52_dk
 ```
+
+Testy hostowe sprawdzają logikę niezależną od Zephyra i sprzętu:
+
+```powershell
+uv run pio test --project-dir firmware\zephyr-template -e host-test-windows
+```
+
+Test hostowy nie weryfikuje zachowania BLE ani LIS2DH na fizycznej płytce.
 
 Można też zbudować i wgrać cały obraz przez jeden skrypt PowerShell:
 

@@ -15,13 +15,21 @@ LOG_MODULE_REGISTER(pilot, LOG_LEVEL_INF);
 
 static const struct gpio_dt_spec accel_cs =
     GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), accel_cs_gpios);
+static bool accel_cs_ready;
 
 static int board_early_init(void)
 {
     if (!gpio_is_ready_dt(&accel_cs)) {
+        LOG_ERR("Accelerometer CS GPIO is not ready");
         return -ENODEV;
     }
-    gpio_pin_configure_dt(&accel_cs, GPIO_OUTPUT_ACTIVE);
+
+    int ret = gpio_pin_configure_dt(&accel_cs, GPIO_OUTPUT_ACTIVE);
+    if (ret != 0) {
+        LOG_ERR("Accelerometer CS GPIO initialization failed: %d", ret);
+        return ret;
+    }
+    accel_cs_ready = true;
     k_busy_wait(5000);
     return 0;
 }
@@ -69,7 +77,9 @@ int main(void)
         LOG_ERR("BLE/BTHome initialization failed");
         return 0;
     }
-    if (motion_init() != 0) {
+    if (!accel_cs_ready) {
+        LOG_ERR("Skipping LIS2DH initialization because CS setup failed");
+    } else if (motion_init() != 0) {
         LOG_WRN("Motion initialization incomplete");
     }
 

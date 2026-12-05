@@ -1,5 +1,10 @@
 # TODO
 
+## Wersja sprzętu
+
+- [ ] Ustalić rewizję PCB pilota z oznaczenia płytki lub schematu; repozytorium
+  obecnie jej nie podaje.
+
 ## Namierzanie pinów akcelerometru
 
 - [x] Zweryfikować na płytce start `zephyr-template`: zielony LED, gotowość

@@ -4,6 +4,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
+#include "status_led_logic.h"
 #include "status_led.h"
 
 LOG_MODULE_DECLARE(pilot);
@@ -37,6 +38,7 @@ static bool active_status_present;
 static struct k_spinlock status_lock;
 
 static bool pwm_ready;
+static bool pwm_active;
 
 static void set_rgb(bool r, bool g, bool b)
 {
@@ -47,13 +49,17 @@ static void set_rgb(bool r, bool g, bool b)
 
 static void stop_pwm(void)
 {
-    if (pwm_ready) {
-        int ret = pwm_set(pwm_dev, PWM_CHANNEL, 0U, 0U,
-                          PWM_POLARITY_NORMAL);
-        if (ret != 0) {
-            LOG_ERR("PWM stop failed: %d", ret);
-        }
+    if (!pwm_ready || !pwm_active) {
+        return;
     }
+
+    int ret = pwm_set(pwm_dev, PWM_CHANNEL, 0U, 0U,
+                      PWM_POLARITY_NORMAL);
+    if (ret != 0) {
+        LOG_ERR("PWM stop failed: %d", ret);
+        return;
+    }
+    pwm_active = false;
 }
 
 static void beep_stop_handler(struct k_work *work)
@@ -64,9 +70,10 @@ static void beep_stop_handler(struct k_work *work)
 
 static void play_beep(uint16_t freq_hz, uint16_t duration_ms)
 {
-    if (!pwm_ready || freq_hz == 0U || duration_ms == 0U ||
+    if (!pwm_ready ||
+        status_pwm_action_for(pwm_active, false, freq_hz, duration_ms) !=
+            STATUS_PWM_START ||
         freq_hz > (NSEC_PER_SEC / 2U)) {
-        stop_pwm();
         return;
     }
 
@@ -77,6 +84,7 @@ static void play_beep(uint16_t freq_hz, uint16_t duration_ms)
     int ret = pwm_set(pwm_dev, PWM_CHANNEL, period_ns, pulse_ns,
                       PWM_POLARITY_NORMAL);
     if (ret == 0) {
+        pwm_active = true;
         k_work_reschedule(&beep_stop_work, K_MSEC(duration_ms));
     } else {
         LOG_ERR("PWM setup failed: %d (freq=%u Hz)", ret, freq_hz);
@@ -185,20 +193,26 @@ void trigger_status(const struct status_cmd *cmd)
     bool need_kick = false;
     bool cancel_active = false;
     k_spinlock_key_t key = k_spin_lock(&status_lock);
-    if (!active_status_present || cmd->prio > active_prio) {
+    cancel_active = status_command_preempts_active(
+        active_status_present, cmd->prio, active_prio);
+    if (!active_status_present || cancel_active) {
         start_status_locked(cmd);
         need_kick = true;
-        cancel_active = true;
     } else if (!status_enqueue(cmd)) {
         LOG_WRN("Status queue full; command dropped");
     }
     k_spin_unlock(&status_lock, key);
 
+    enum status_pwm_action pwm_action =
+        status_pwm_action_for(pwm_active, cancel_active,
+                              cmd->beep_freq_hz, cmd->beep_ms);
     if (cancel_active) {
         k_work_cancel_delayable(&led_step_work);
         k_work_cancel_delayable(&beep_stop_work);
     }
-    stop_pwm();
+    if (pwm_action == STATUS_PWM_STOP) {
+        stop_pwm();
+    }
     if (need_kick) {
         k_work_reschedule(&led_step_work, K_NO_WAIT);
     }

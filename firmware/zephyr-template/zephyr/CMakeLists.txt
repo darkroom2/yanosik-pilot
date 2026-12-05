@@ -8,4 +8,7 @@ target_sources(app PRIVATE
     ../src/buttons.c
     ../src/ble_bthome.c
     ../src/motion.c
+    ../src/plt1_status.c
+    ../src/status_led_logic.c
+    ../src/lis2dh_init.c
 )
