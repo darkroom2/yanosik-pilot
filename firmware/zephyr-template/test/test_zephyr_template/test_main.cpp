@@ -155,24 +155,24 @@ struct lis2dh_operation {
 };
 
 struct fake_lis2dh_bus {
-    struct lis2dh_operation operations[10];
-    int calls;
+    mutable struct lis2dh_operation operations[10];
+    mutable int calls;
     int fail_call;
 };
 
-static int fake_write_reg(void *context, uint8_t reg, uint8_t value)
+static int fake_write_reg(const void *context, uint8_t reg, uint8_t value)
 {
-    struct fake_lis2dh_bus *bus =
-        static_cast<struct fake_lis2dh_bus *>(context);
+    const struct fake_lis2dh_bus *bus =
+        static_cast<const struct fake_lis2dh_bus *>(context);
     bus->operations[bus->calls] = {true, reg, value};
     bus->calls++;
     return bus->calls == bus->fail_call ? -EIO : 0;
 }
 
-static int fake_read_reg(void *context, uint8_t reg, uint8_t *value)
+static int fake_read_reg(const void *context, uint8_t reg, uint8_t *value)
 {
-    struct fake_lis2dh_bus *bus =
-        static_cast<struct fake_lis2dh_bus *>(context);
+    const struct fake_lis2dh_bus *bus =
+        static_cast<const struct fake_lis2dh_bus *>(context);
     bus->operations[bus->calls] = {false, reg, 0};
     bus->calls++;
     *value = 0;

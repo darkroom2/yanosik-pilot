@@ -8,7 +8,7 @@ struct lis2dh_register {
     uint8_t value;
 };
 
-int lis2dh_configure_wake_on_motion(void *context,
+int lis2dh_configure_wake_on_motion(const void *context,
                                     lis2dh_reg_write_fn write_reg,
                                     lis2dh_reg_read_fn read_reg)
 {

@@ -20,7 +20,7 @@ LOG_MODULE_DECLARE(pilot);
 
 static const struct gpio_dt_spec accel_int1 =
     GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), accel_int1_gpios);
-static struct i2c_dt_spec accel_i2c =
+static const struct i2c_dt_spec accel_i2c =
     I2C_DT_SPEC_GET(DT_ALIAS(accel0));
 
 static struct gpio_callback accel_int1_cb;
@@ -31,15 +31,15 @@ static uint8_t int1_retry_count;
 static uint32_t int1_edge_generation;
 static int64_t last_motion_scan_ms = -MOTION_SCAN_COOLDOWN_MS;
 
-static int lis2dh_write_reg(void *context, uint8_t reg, uint8_t value)
+static int lis2dh_write_reg(const void *context, uint8_t reg, uint8_t value)
 {
-    struct i2c_dt_spec *i2c = context;
+    const struct i2c_dt_spec *i2c = context;
     return i2c_reg_write_byte_dt(i2c, reg, value);
 }
 
-static int lis2dh_read_reg(void *context, uint8_t reg, uint8_t *value)
+static int lis2dh_read_reg(const void *context, uint8_t reg, uint8_t *value)
 {
-    struct i2c_dt_spec *i2c = context;
+    const struct i2c_dt_spec *i2c = context;
     return i2c_reg_read_byte_dt(i2c, reg, value);
 }
 
