@@ -30,6 +30,9 @@ The Python CLI approach is selected.
 - Python 3.14 project environment.
 - CLI interface: `python tools/folder_to_markdown.py <folder> -o <output.md>`.
 - Optional `--exclude` can be repeated to add directory or file glob patterns.
+- Optional `--include` can be repeated to add individual files. Relative paths are resolved from the input directory; absolute paths are supported.
+- Explicitly included text files bypass `--exclude` and the default directory exclusions, but binary files and paths that are not regular text files are rejected with a CLI error.
+- Each included file is shown under a stable heading. Files inside the input directory use their input-relative path; files outside it use a workspace-relative path when possible, otherwise the absolute path.
 - Default skipped directory names: `.git`, `.venv`, `__pycache__`, `node_modules`.
 - Skip the output file, binary files, and unreadable text files.
 - Preserve file contents byte-for-byte as text in Markdown code fences; use UTF-8 for decoding.

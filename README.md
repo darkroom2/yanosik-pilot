@@ -178,6 +178,8 @@ uv run python tools/folder_to_markdown.py C:\Users\Admin\DEV\repo -o repo.md
 Domyślnie pomijane są katalogi `.git`, `.venv`, `__pycache__` i
 `node_modules` oraz pliki binarne i plik wynikowy. Dodatkowe wzorce glob
 można podać wielokrotnie opcją `--exclude`, np. `--exclude "*.log"`.
+Poszczególne pliki można również dodać lub ponownie uwzględnić wielokrotnie
+opcją `--include`, np. `--include README.md --include "../../notes.txt"`.
 Bez opcji `-o` skrypt tworzy plik obok folderu wejściowego, np. dla
 `C:\Users\Admin\DEV\repo` będzie to `C:\Users\Admin\DEV\repo.md`.
 

@@ -74,6 +74,81 @@ class FolderToMarkdownHelpers(unittest.TestCase):
                 ["keep.txt"],
             )
 
+    def test_collect_text_files_includes_explicit_relative_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "excluded").mkdir()
+            source = root / "excluded" / "included.txt"
+            source.write_text("included\n", encoding="utf-8")
+
+            files = folder_to_markdown.collect_text_files(
+                root,
+                include_paths=("excluded/included.txt",),
+            )
+
+            self.assertEqual(
+                [relative_path for relative_path, _ in files],
+                ["excluded/included.txt"],
+            )
+
+    def test_collect_text_files_explicit_include_bypasses_exclude(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "included.log"
+            source.write_text("included\n", encoding="utf-8")
+
+            files = folder_to_markdown.collect_text_files(
+                root,
+                exclude_patterns=("*.log",),
+                include_paths=("included.log",),
+            )
+
+            self.assertEqual(
+                [relative_path for relative_path, _ in files],
+                ["included.log"],
+            )
+
+    def test_collect_text_files_accepts_external_include(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            root = temp / "input"
+            root.mkdir()
+            outside = temp / "outside.txt"
+            outside.write_text("outside\n", encoding="utf-8")
+
+            files = folder_to_markdown.collect_text_files(
+                root,
+                include_paths=(str(outside),),
+            )
+
+            self.assertEqual(len(files), 1)
+            self.assertEqual(files[0][1], outside.resolve())
+
+    def test_collect_text_files_deduplicates_includes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "included.txt"
+            source.write_text("included\n", encoding="utf-8")
+
+            files = folder_to_markdown.collect_text_files(
+                root,
+                include_paths=("included.txt", "./included.txt"),
+            )
+
+            self.assertEqual(len(files), 1)
+
+    def test_collect_text_files_rejects_invalid_include(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            binary = root / "binary.bin"
+            binary.write_bytes(b"\x00\x01")
+
+            with self.assertRaisesRegex(ValueError, "text file"):
+                folder_to_markdown.collect_text_files(
+                    root,
+                    include_paths=("binary.bin",),
+                )
+
     def test_collect_text_files_excludes_directory_name(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

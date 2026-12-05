@@ -64,6 +64,7 @@ def collect_text_files(
     input_dir: Path,
     output_file: Path | None = None,
     exclude_patterns: tuple[str, ...] = (),
+    include_paths: tuple[str, ...] = (),
 ) -> list[tuple[str, Path]]:
     input_dir = input_dir.resolve()
     output_resolved = output_file.resolve() if output_file else None
@@ -92,6 +93,35 @@ def collect_text_files(
             continue
 
         files.append((relative_posix, path))
+
+    for include_path in include_paths:
+        candidate = Path(include_path)
+        resolved = (
+            candidate.resolve()
+            if candidate.is_absolute()
+            else (input_dir / candidate).resolve()
+        )
+        if output_resolved is not None and resolved == output_resolved:
+            continue
+        if not resolved.exists():
+            raise FileNotFoundError(f"Included file not found: {include_path}")
+        if not resolved.is_file():
+            raise ValueError(f"Included path is not a file: {include_path}")
+        if not is_text_file(resolved):
+            raise ValueError(f"Included path is not a text file: {include_path}")
+
+        try:
+            relative = resolved.relative_to(input_dir)
+            heading = relative.as_posix()
+        except ValueError:
+            try:
+                heading = resolved.relative_to(Path.cwd()).as_posix()
+            except ValueError:
+                heading = resolved.as_posix()
+
+        if any(existing.resolve() == resolved for _, existing in files):
+            continue
+        files.append((heading, resolved))
 
     files.sort(key=lambda item: item[0])
     return files
@@ -146,6 +176,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=[],
         help="Glob pattern to exclude; may be repeated",
     )
+    parser.add_argument(
+        "--include",
+        action="append",
+        default=[],
+        help="Individual file to include; relative paths use the input folder",
+    )
     return parser.parse_args(argv)
 
 
@@ -168,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         input_dir,
         output_file=output_file,
         exclude_patterns=tuple(args.exclude),
+        include_paths=tuple(args.include),
     )
     output_file.write_bytes(render_markdown(files).encode("utf-8"))
     print(output_file)
